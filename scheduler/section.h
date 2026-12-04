@@ -1,6 +1,7 @@
 // section.h
 #pragma once
 
+#include <cstdint>  // uint8_t (GCC 13+ no longer pulls it in through <string>)
 #include <string>
 #include <vector>
 #include <utility>
