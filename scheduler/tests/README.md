@@ -54,6 +54,14 @@ USC_DB_HOST=localhost USC_DB_PORT=55432 USC_DB_NAME=usc_sched USC_DB_USER=postgr
 - Add `-DPostgreSQL_ROOT="$(brew --prefix libpq)"`.
 - For `ENGINE_SANITIZE=ON`, also add `-DCMAKE_CXX_COMPILER="$(brew --prefix llvm)/bin/clang++"`. Apple clang 17's AddressSanitizer hangs before `main()` on macOS 26.
 
+**Full-term diff** (each change to the pairing rules): every course's options before and after, on a second throwaway database loaded with a whole term's catalog (`ingestion/database/load_courses.py --json-file`):
+```bash
+python3 scheduler/tests/full_term_diff.py dump --binary OLD --semester 20271 --out before.json
+python3 scheduler/tests/full_term_diff.py dump --binary NEW --semester 20271 --out after.json
+python3 scheduler/tests/full_term_diff.py diff before.json after.json --expect "BUAD 307,CORE 103"
+```
+`--expect` fails the run if any other course changes, or if a listed one doesn't.
+
 **See a course's options directly:**
 ```bash
 scheduler/build-test/scheduler --dump-bundles --semester 20271 --class-spots "AME 308" \
