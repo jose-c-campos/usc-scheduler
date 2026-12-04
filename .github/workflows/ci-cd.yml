@@ -130,10 +130,64 @@ jobs:
           JWT_SECRET: ci-test-jwt-secret
           NODE_ENV: test
 
-  # ── Job 5: Deploy to AWS Lightsail (only runs if all 4 jobs above pass) ──────
+  # ── Job 5: C++ engine tests (unit, golden options, output contract) ─────────
+  # Builds the engine with CMake (Debug, AddressSanitizer, UBSan, bounds-checked
+  # containers) and runs it against a frozen fixture of 16 real courses. Known
+  # engine bugs are marked in scheduler/tests/golden/ and reported, not failed;
+  # a marked bug that stops showing fails the job, so markers come off with the
+  # fix. cpp-compile still proves the production build. See scheduler/tests/README.md.
+  engine-tests:
+    name: C++ Engine Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: usc_sched_test
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+    env:
+      USC_DB_HOST: localhost
+      USC_DB_PORT: '5432'
+      USC_DB_NAME: usc_sched_test
+      USC_DB_USER: ci_user
+      USC_DB_PASSWORD: ci_password
+      PGPASSWORD: ci_password
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install libpq headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpq-dev
+
+      - name: Load the schema and the test fixture
+        run: >-
+          psql -h localhost -U ci_user -d usc_sched_test -v ON_ERROR_STOP=1 -q
+          -f server/database/migrations/002_scheduling_schema.sql
+          -f scheduler/tests/fixtures/spring2027.sql
+
+      - name: Build (Debug, sanitizers)
+        run: |
+          cmake -S scheduler -B scheduler/build-test -DCMAKE_BUILD_TYPE=Debug -DENGINE_SANITIZE=ON
+          cmake --build scheduler/build-test -j "$(nproc)"
+
+      - name: Unit tests
+        run: ctest --test-dir scheduler/build-test --output-on-failure
+
+      - name: Golden options and output contract
+        run: python3 scheduler/tests/run_golden.py --binary scheduler/build-test/scheduler --semester 20271
+
+  # ── Job 6: Deploy to AWS Lightsail (only runs if all 5 jobs above pass) ──────
   deploy:
     name: Deploy to AWS Lightsail
-    needs: [frontend-checks, python-tests, cpp-compile, api-tests]
+    needs: [frontend-checks, python-tests, cpp-compile, api-tests, engine-tests]
     # Only ever deploy from a real push to main — never from a pull request.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
