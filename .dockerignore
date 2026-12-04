@@ -23,6 +23,7 @@
 **/dist
 **/build
 scheduler/build
+scheduler/build-*
 
 # Local data/logs
 usc_sched.db

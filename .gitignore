@@ -66,6 +66,8 @@ start_dev.sh
 *.dll
 build/            # your compiled scheduler binary
 cmake-build*/
+# CMake build trees for the engine's tests (scheduler/CMakeLists.txt)
+scheduler/build-*/
 
 ########################
 #  Docker stuff        #
