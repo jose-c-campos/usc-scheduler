@@ -272,189 +272,118 @@ app.get('/api/generate-schedules-stream', (req, res) => {
 /* --------------------------------------------------------------------- */
 /*  GET  /api/professor-ratings                                          */
 /* --------------------------------------------------------------------- */
+// The professor cards' ratings (the schedule preview and saved schedules).
+// ?professors=A,B&courses=X,Y pairs each name with the course its card is
+// for, by position.
+//
+// Per name, never a made-up number (claude/RMP_FIX_HANDOFF.md, Phase 4):
+//   - no rating (no row, or a row the RMP import blanked): null, and the card
+//     says "No ratings yet";
+//   - rated: { quality, difficulty, would_take_again, course_quality,
+//     course_difficulty }, where a part we don't have is null: course_quality
+//     and course_difficulty unless there's a per-course row for this course
+//     ("No ratings for this course yet"), would_take_again when no review
+//     answered it (the card hides that bar);
+//   - TBA: skipped, no key.
+// A database error fails the whole request (500): the cards then say
+// "Ratings unavailable".
+//
+// Names are compared the way the engine's course query compares them (case,
+// spaces and punctuation ignored: "T.J. Wong" = "TJ Wong"), never by
+// substring: the old ILIKE '%name%' fallback gave "Ann Lee" the rating of
+// "Ann Leeson", and would lend a blanked name someone else's.
+const SAME_NAME = `lower(regexp_replace(p.name, '[^A-Za-z0-9]', '', 'g'))
+                 = lower(regexp_replace($1, '[^A-Za-z0-9]', '', 'g'))`;
+
+// The course query: the same match as the engine's (scheduler/database.cpp).
+const COURSE_RATING_SQL = `
+  SELECT p.avg_rating               AS quality,
+         p.avg_difficulty           AS difficulty,
+         p.would_take_again_percent AS would_take_again,
+         pcr.avg_quality            AS course_quality,
+         pcr.avg_difficulty         AS course_difficulty
+    FROM professors p
+    JOIN prof_course_ratings pcr ON p.id = pcr.professor_id
+   WHERE ${SAME_NAME}
+     AND lower(regexp_replace(pcr.course_code, '[^A-Za-z0-9]', '', 'g'))
+       = lower(regexp_replace($2, '[^A-Za-z0-9]', '', 'g'))
+   ORDER BY pcr.num_reviews DESC
+   LIMIT 1`;
+
+// No per-course row: the professor's overall rating. If two rows are the same
+// name once punctuation is ignored, the exact spelling wins, then a rated row.
+const OVERALL_RATING_SQL = `
+  SELECT p.avg_rating               AS quality,
+         p.avg_difficulty           AS difficulty,
+         p.would_take_again_percent AS would_take_again
+    FROM professors p
+   WHERE ${SAME_NAME}
+   ORDER BY (p.name = $1) DESC, (p.avg_rating IS NOT NULL) DESC, p.id
+   LIMIT 1`;
+
+// pg returns NUMERIC as text. RMP's ratings and difficulty run 1-5, so 0
+// means none; would-take-again is a percentage where 0 is a real answer.
+const numberOrNull = v => {
+  const n = v === null || v === undefined ? NaN : Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const ratingOrNull = v => {
+  const n = numberOrNull(v);
+  return n !== null && n > 0 ? n : null;
+};
+
+// One row → the route's value for that name (null = no rating).
+const toCardRating = row => {
+  const quality = row ? ratingOrNull(row.quality) : null;
+  if (quality === null) return null;
+  return {
+    quality,
+    difficulty:        ratingOrNull(row.difficulty),
+    would_take_again:  numberOrNull(row.would_take_again),
+    course_quality:    ratingOrNull(row.course_quality),
+    course_difficulty: ratingOrNull(row.course_difficulty)
+  };
+};
+
 app.get('/api/professor-ratings', async (req, res) => {
   try {
     const professors = req.query.professors;
     const courseCodes = req.query.courses;
-    
+
     if (!professors) {
       return res.status(400).json({ error: 'No professors specified' });
     }
-    
+
     // Split the comma-separated lists
     const professorList = decodeURIComponent(professors).split(',').map(p => p.trim());
     const courseList = courseCodes ? decodeURIComponent(courseCodes).split(',').map(c => c.trim()) : [];
-    
-    // Use the exact same query structure that the C++ code uses
+
     const ratings = {};
-    
-    // For each professor-course combination, get ratings
     for (let i = 0; i < professorList.length; i++) {
       const profName = professorList[i];
       const courseCode = i < courseList.length ? courseList[i] : '';
-      
-      // Skip empty professor names
-      if (!profName || profName.toLowerCase() === 'tba') {
-        continue;
+
+      if (!profName || profName.toLowerCase() === 'tba') continue;
+
+      // Strip braces and quotes, as the engine does
+      const cleanName = profName.replace(/[{}"]/g, '').trim();
+
+      let row = null;
+      if (courseCode) {
+        row = (await pool.query(COURSE_RATING_SQL, [cleanName, courseCode])).rows[0] || null;
       }
-      
-      // Clean the professor name (strip curls/quotes) similar to C++ code
-      let cleanName = profName.replace(/[{}"]/g, '').trim();
-      
-      try {
-          // First try course-specific ratings if we have a course code
-        let courseSpecificRatings = null;
-        
-        if (courseCode) {
-          // Use exactly the same query as the C++ code
-          const courseQuery = `
-            SELECT 
-              COALESCE(pcr.avg_quality, 0) as course_quality,
-              COALESCE(pcr.avg_difficulty, 0) as course_difficulty,
-              COALESCE(p.would_take_again_percent, 0) as would_take_again,
-              COALESCE(p.avg_rating, 0) as quality,
-              COALESCE(p.avg_difficulty, 0) as difficulty
-            FROM professors p
-            JOIN prof_course_ratings pcr ON p.id = pcr.professor_id
-            WHERE 
-              lower(regexp_replace(p.name, '[^A-Za-z0-9]', '', 'g')) = 
-              lower(regexp_replace($1, '[^A-Za-z0-9]', '', 'g'))
-              AND
-              lower(regexp_replace(pcr.course_code, '[^A-Za-z0-9]', '', 'g')) = 
-              lower(regexp_replace($2, '[^A-Za-z0-9]', '', 'g'))
-            ORDER BY pcr.num_reviews DESC
-            LIMIT 1
-          `;
-          
-          const courseResult = await pool.query(courseQuery, [cleanName, courseCode]);
-          
-          if (courseResult.rows.length > 0) {
-            courseSpecificRatings = courseResult.rows[0];
-          }
-        }
-        
-        // If we couldn't get course-specific ratings, get general professor ratings
-        if (!courseSpecificRatings) {
-          // Match the C++ implementation more closely - using ILIKE with %name%
-          const professorQuery = `
-            SELECT 
-              avg_rating as quality, 
-              avg_difficulty as difficulty, 
-              would_take_again_percent as would_take_again,
-              0 as course_quality,
-              0 as course_difficulty
-            FROM professors
-            WHERE name ILIKE $1
-            LIMIT 1
-          `;
-          
-          const professorResult = await pool.query(professorQuery, [`%${cleanName}%`]);
-          
-          if (professorResult.rows.length > 0) {
-            ratings[profName] = {
-              quality: parseFloat(professorResult.rows[0].quality) || 0,
-              difficulty: parseFloat(professorResult.rows[0].difficulty) || 0,
-              would_take_again: parseFloat(professorResult.rows[0].would_take_again) || 0,
-              course_quality: parseFloat(professorResult.rows[0].course_quality) || 0,
-              course_difficulty: parseFloat(professorResult.rows[0].course_difficulty) || 0
-            };
-          } else {
-            // If no ratings in database, use mock data
-            ratings[profName] = getMockProfessorRating(profName);
-          }
-        } else {
-          // Use course-specific ratings
-          ratings[profName] = {
-            quality: parseFloat(courseSpecificRatings.quality) || 0,
-            difficulty: parseFloat(courseSpecificRatings.difficulty) || 0,
-            would_take_again: parseFloat(courseSpecificRatings.would_take_again) || 0,
-            course_quality: parseFloat(courseSpecificRatings.course_quality) || 0,
-            course_difficulty: parseFloat(courseSpecificRatings.course_difficulty) || 0
-          };
-        }
-      } catch (err) {
-        console.error(`Error fetching ratings for ${profName}:`, err);
-        ratings[profName] = getMockProfessorRating(profName);
+      if (!row) {
+        row = (await pool.query(OVERALL_RATING_SQL, [cleanName])).rows[0] || null;
       }
+      ratings[profName] = toCardRating(row);
     }
-    
+
     res.json(ratings);
   } catch (err) {
     console.error('professor-ratings:', err);
     res.status(500).json({ error: 'Failed to fetch professor ratings' });
   }
 });
-
-// Helper function to get mock professor ratings
-function getMockProfessorRating(profName) {
-  // Mock ratings database as fallback
-  const mockRatingsDB = {
-    'Victor Adamchik': {
-      quality: 4.2,
-      difficulty: 3.5,
-      would_take_again: 85,
-      course_quality: 4.1,
-      course_difficulty: 3.6
-    },
-    'David Crombecque': {
-      quality: 4.5,
-      difficulty: 3.2,
-      would_take_again: 90,
-      course_quality: 4.3,
-      course_difficulty: 3.1
-    },
-    'Jesus Fuentes': {
-      quality: 4.0,
-      difficulty: 3.0,
-      would_take_again: 80,
-      course_quality: 3.9,
-      course_difficulty: 3.2
-    },
-    'Andrew Goodney': {
-      quality: 4.3,
-      difficulty: 2.8,
-      would_take_again: 88,
-      course_quality: 4.2,
-      course_difficulty: 2.9
-    },
-    'Aaron Cote': {
-      quality: 3.9,
-      difficulty: 3.3,
-      would_take_again: 82,
-      course_quality: 4.0,
-      course_difficulty: 3.4
-    },
-    'Marco Papa': {
-      quality: 4.1,
-      difficulty: 3.1,
-      would_take_again: 85,
-      course_quality: 4.0,
-      course_difficulty: 3.2
-    },
-    'Michael Shindler': {
-      quality: 4.4,
-      difficulty: 3.3,
-      would_take_again: 87,
-      course_quality: 4.3,
-      course_difficulty: 3.4
-    },
-    'Tracie Mayfield': {
-      quality: 4.6,
-      difficulty: 2.9,
-      would_take_again: 92,
-      course_quality: 4.5,
-      course_difficulty: 3.0
-    }
-  };
-  
-  return mockRatingsDB[profName] || {
-    quality: 3.5,
-    difficulty: 3.0,
-    would_take_again: 70,
-    course_quality: 3.5,
-    course_difficulty: 3.0
-  };
-}
 
 /* --------------------------------------------------------------------- */
 /*  GET  /api/mock-professor                                             */

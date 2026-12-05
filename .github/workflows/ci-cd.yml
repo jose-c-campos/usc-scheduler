@@ -132,8 +132,15 @@ jobs:
         run: npm install
         working-directory: server
 
+      # Users and saved schedules, then the scheduling tables (002) and the RMP
+      # import's columns (003) that the ratings route's tests fill with made-up
+      # professors (server/tests/professorRatings.test.js).
       - name: Load database schema
-        run: psql -h localhost -U ci_user -d usc_sched_test -f server/database/migrations/create_users_table.sql
+        run: >-
+          psql -h localhost -U ci_user -d usc_sched_test -v ON_ERROR_STOP=1 -q
+          -f server/database/migrations/create_users_table.sql
+          -f server/database/migrations/002_scheduling_schema.sql
+          -f server/database/migrations/003_rmp_match.sql
         env:
           PGPASSWORD: ci_password
 
