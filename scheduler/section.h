@@ -11,6 +11,9 @@
 
 class Section {
 public:
+    // A seat count the database doesn't have (NULL), for num_registered or num_seats.
+    static constexpr int kUnknownCount = -1;
+
     // Constructor
     Section(std::string sectionType, 
             std::vector<std::string> meeting_days,
@@ -33,6 +36,7 @@ public:
     std::string get_section_number() const;
     std::string to_string() const;
     // Full: as many students registered as there are seats (a 0-seat section is full).
+    // An unknown capacity is never full, and an unknown enrolment counts as 0.
     bool is_full() const;
 
     // These are the ones causing redefinition errors - remove implementations

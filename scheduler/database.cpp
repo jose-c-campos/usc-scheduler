@@ -131,8 +131,11 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
         std::string start_time = PQgetvalue(result, i, 2);
         std::string end_time = PQgetvalue(result, i, 3);
         std::string location = PQgetvalue(result, i, 4);
-        int registered = std::stoi(PQgetvalue(result, i, 5));
-        int seats = std::stoi(PQgetvalue(result, i, 6));
+        // A NULL count is unknown. std::stoi("") used to throw here, failing the search.
+        int registered = PQgetisnull(result, i, 5) ? Section::kUnknownCount
+                                                   : std::stoi(PQgetvalue(result, i, 5));
+        int seats = PQgetisnull(result, i, 6) ? Section::kUnknownCount
+                                              : std::stoi(PQgetvalue(result, i, 6));
         std::string instructor = PQgetvalue(result, i, 7);
         std::string section_number = PQgetvalue(result, i, 8);
         std::string parent_section_number = PQgetisnull(result, i, 9) ? 

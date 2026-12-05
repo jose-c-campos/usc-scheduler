@@ -200,7 +200,12 @@ std::string escape_json_string(const std::string& input) {
     return output;
 }
 
-void output_schedules_as_json(const std::vector<std::pair<Schedule, double>>& schedules_with_scores, 
+// A seat count for the JSON: the number, or null when the database doesn't have it.
+std::string seat_count_json(int count) {
+    return count == Section::kUnknownCount ? "null" : std::to_string(count);
+}
+
+void output_schedules_as_json(const std::vector<std::pair<Schedule, double>>& schedules_with_scores,
                              const std::shared_ptr<DatabaseConnection>& db) {
     std::cout << "{\"schedules\":[";
     for (size_t i = 0; i < schedules_with_scores.size(); i++) {
@@ -271,8 +276,8 @@ void output_schedules_as_json(const std::vector<std::pair<Schedule, double>>& sc
                           << "\"instructor\":\"" << escape_json_string(instructor) << "\","
                           << "\"section_number\":\"" << section.get_section_number() << "\","
                           << "\"location\":\"TBA\","
-                          << "\"seats_registered\":" << section.get_num_registered() << ","
-                          << "\"seats_total\":" << section.get_num_seats() << ",";
+                          << "\"seats_registered\":" << seat_count_json(section.get_num_registered()) << ","
+                          << "\"seats_total\":" << seat_count_json(section.get_num_seats()) << ",";
                 std::cout << "\"ratings\":";
                 try {
                     std::string prof_name = section.get_instructor();
@@ -400,6 +405,14 @@ int main(int argc, char* argv[]) {
         } catch (...) {}
         parse_args(argc, argv, class_spots, prefs, output_json, dump_bundles, db_name, db_user, db_password, db_host, db_port, semester);
         if (class_spots.empty() && !dump_bundles) {
+            if (output_json) {
+                // The caller (the API) sent no courses: no schedules. It used to get the demo
+                // courses below instead, schedules for classes nobody asked for. Nothing to
+                // look up, so this doesn't connect to the database.
+                std::cout << "{\"schedules\":[]}" << std::endl;
+                return 0;
+            }
+            // Demo courses, only for running the engine by hand with no --class-spots.
             class_spots = {
                 {"CSCI 103", "CSCI 104"},
                 {"WRIT 150"},

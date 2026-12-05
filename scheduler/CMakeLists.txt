@@ -73,4 +73,14 @@ if(ENGINE_BUILD_TESTS)
   target_link_libraries(engine_unit_tests PRIVATE engine_core GTest::gtest_main)
   include(GoogleTest)
   gtest_discover_tests(engine_unit_tests DISCOVERY_MODE PRE_TEST)
+
+  # The engine binary itself, still without a database. A --json search with no courses
+  # (the API sending none) returns no schedules, without connecting. It used to run the
+  # built-in demo courses; with no DB credentials, as here, that failed with an error.
+  add_test(NAME Cli.JsonSearchWithNoCoursesReturnsNoSchedules
+           COMMAND scheduler --json --semester 20271)
+  set_tests_properties(Cli.JsonSearchWithNoCoursesReturnsNoSchedules PROPERTIES
+    ENVIRONMENT "USC_DB_USER=;USC_DB_PASSWORD="
+    PASS_REGULAR_EXPRESSION "^{\"schedules\":\\[\\]}\n$"
+    FAIL_REGULAR_EXPRESSION "error")
 endif()

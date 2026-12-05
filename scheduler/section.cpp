@@ -78,7 +78,8 @@ bool sections_conflict(const Section& a, const Section& b) {
 }
 
 bool Section::is_full() const {
-    return num_registered >= num_seats;
+    if (num_seats == kUnknownCount) return false;
+    return std::max(num_registered, 0) >= num_seats;
 }
 
 std::string Section::to_string() const {

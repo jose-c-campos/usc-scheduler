@@ -7,6 +7,13 @@
 #include <string>
 #include <map>
 #include <memory>
+#include <future>
+
+// Waits for every task, then rethrows the first one's exception, if any. Waiting for all
+// of them first means no task still runs when the caller unwinds. future.wait() alone never
+// rethrows: a scoring thread that failed used to leave its share of schedules unscored,
+// silently. Now the search fails with a JSON error (main.cpp).
+void wait_all_then_rethrow(std::vector<std::future<void>>& tasks);
 
 // Schedule is now defined in schedule_generator.h
 // using Schedule = std::vector<ScheduleItem>;

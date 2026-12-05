@@ -17,7 +17,12 @@ T clamp(const T& value, const T& low, const T& high) {
     return value < low ? low : (value > high ? high : value);
 }
 
-Scheduler::Scheduler(std::shared_ptr<DatabaseConnection> db, bool silent_mode) 
+void wait_all_then_rethrow(std::vector<std::future<void>>& tasks) {
+    for (auto& task : tasks) task.wait();
+    for (auto& task : tasks) task.get();  // rethrows the first stored exception
+}
+
+Scheduler::Scheduler(std::shared_ptr<DatabaseConnection> db, bool silent_mode)
     : db_(db), silent_mode_(silent_mode), generator(db), evaluator(db) {
 }
 
@@ -151,10 +156,8 @@ std::vector<std::pair<Schedule, double>> Scheduler::build_schedule(
         futures.push_back(std::async(std::launch::async, worker_function, start_idx, end_idx));
     }
     
-    // Wait for all threads to complete
-    for (auto& future : futures) {
-        future.wait();
-    }
+    // Wait for all threads to complete; a thread's error fails the search
+    wait_all_then_rethrow(futures);
     
     // Final timing
     auto end_time = std::chrono::high_resolution_clock::now();
