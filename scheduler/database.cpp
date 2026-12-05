@@ -89,11 +89,13 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
     
     check_connection();
     
+    // bundle_key is USC's link letter, which says which sections pair (bundles.h). The
+    // scraper's parent link (parent_section_id) can name only one lecture, so pairing
+    // doesn't use it any more.
     const char* query = "SELECT s.type, s.days_of_week, s.start_time, s.end_time, "
                        "s.location, s.num_students_enrolled, s.num_seats, "
-                       "s.instructors, s.section_number, p.section_number as parent_section_number "
+                       "s.instructors, s.section_number, NULLIF(s.bundle_key, '') AS link_letter "
                        "FROM sections s "
-                       "LEFT JOIN sections p ON s.parent_section_id = p.id "
                        "JOIN courses c ON s.course_id = c.id "
                        "WHERE c.code = $1 AND c.semester = $2";
     
@@ -131,12 +133,14 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
         std::string start_time = PQgetvalue(result, i, 2);
         std::string end_time = PQgetvalue(result, i, 3);
         std::string location = PQgetvalue(result, i, 4);
-        int registered = std::stoi(PQgetvalue(result, i, 5));
-        int seats = std::stoi(PQgetvalue(result, i, 6));
+        // A NULL count is unknown. std::stoi("") used to throw here, failing the search.
+        int registered = PQgetisnull(result, i, 5) ? Section::kUnknownCount
+                                                   : std::stoi(PQgetvalue(result, i, 5));
+        int seats = PQgetisnull(result, i, 6) ? Section::kUnknownCount
+                                              : std::stoi(PQgetvalue(result, i, 6));
         std::string instructor = PQgetvalue(result, i, 7);
         std::string section_number = PQgetvalue(result, i, 8);
-        std::string parent_section_number = PQgetisnull(result, i, 9) ? 
-            "" : PQgetvalue(result, i, 9);
+        std::string link_letter = PQgetisnull(result, i, 9) ? "" : PQgetvalue(result, i, 9);
         
         // Parse meeting days
         std::vector<std::string> meeting_days;
@@ -146,7 +150,6 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
             meeting_days.push_back(day);
         }
         
-        // Create section with parent_section_number
         sections.emplace_back(
             section_type,
             meeting_days,
@@ -156,7 +159,7 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
             seats,
             instructor,
             section_number,
-            parent_section_number  // Add parent section number
+            link_letter
         );
     }
     
@@ -441,44 +444,4 @@ DatabaseConnection::AllSpots DatabaseConnection::find_class_spots(
     }
     
     return result;
-}
-
-std::set<std::string> DatabaseConnection::get_required_section_types(const std::string& class_code) const {
-    std::set<std::string> required_types;
-    check_connection();
-
-    // Query all unique section types for this course in the current semester
-    std::string query =
-        "SELECT DISTINCT type FROM sections s "
-        "JOIN courses c ON s.course_id = c.id "
-        "WHERE c.code = $1 AND c.semester = $2";
-
-    std::vector<std::string> params = {class_code, semester_};
-    std::vector<const char*> c_params;
-    for (const auto& param : params) c_params.push_back(param.c_str());
-
-    PGresult* result = PQexecParams(
-        conn,
-        query.c_str(),
-        2,
-        nullptr,
-        c_params.data(),
-        nullptr,
-        nullptr,
-        0
-    );
-
-    if (PQresultStatus(result) == PGRES_TUPLES_OK) {
-        int rows = PQntuples(result);
-        for (int i = 0; i < rows; ++i) {
-            std::string type = PQgetvalue(result, i, 0);
-            if (!type.empty())
-                required_types.insert(type);
-        }
-    }
-    PQclear(result);
-
-    // Fallback: always require at least "Lecture" if nothing found
-    if (required_types.empty()) required_types.insert("Lecture");
-    return required_types;
 }

@@ -8,6 +8,22 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <iostream>
+
+// The professor part of a schedule's score, 0 to 40, from the ratings looked up for its
+// sections' instructors (one entry per section that has an instructor). Pure: no database.
+// - An entry with neither an overall nor a course-specific quality is unrated and left out.
+// - The rest are averaged part by part: overall quality; course quality (the overall one
+//   when there's none); would-take-again, 0-100% scaled to 0-5; and difficulty, inverted as
+//   5 minus it. The four averages are summed (0-20), then doubled.
+// - No rated entry: 0.
+double professor_points(const std::vector<DatabaseConnection::ProfessorRating>& ratings);
+
+// Whether schedule a ranks above schedule b: the higher score first; on equal scores, the one
+// whose class codes and section numbers, in order, come first. A total order, so the top 10
+// and their order never depend on which scoring thread finished first (score ties are
+// common: CHEM 105A's labs have no instructor, so its options often score the same).
+bool ranks_above(double score_a, const Schedule& a, double score_b, const Schedule& b);
 
 class ScheduleEvaluator {
 public:
@@ -44,7 +60,8 @@ public:
     std::set<std::string> get_schedule_days_used(const Schedule& sched) const;
     std::pair<double,double> get_schedule_time_range(const Schedule& sched) const;
     void print_score_breakdown(const std::map<std::string,double>& parts,
-                               const Schedule& sched) const;
+                               const Schedule& sched,
+                               std::ostream& out = std::cout) const;
 
 private:
     std::shared_ptr<DatabaseConnection> db;

@@ -48,7 +48,7 @@ bool UserPreferences::get_exclude_full_sections() const {
     return exclude_full_sections_;
 }
 
-std::vector<std::string> UserPreferences::get_days_off() const {
+const std::vector<std::string>& UserPreferences::get_days_off() const {
     return days_off_;
 }
 

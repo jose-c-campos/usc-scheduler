@@ -1,5 +1,5 @@
 #include "schedule_generator.h"
-#include "time_utils.h"
+#include "bundles.h"
 #include <iostream>
 #include <algorithm>
 #include <thread>
@@ -7,7 +7,9 @@
 #include <set>
 
 // Forward declaration
-bool is_valid_schedule(const Schedule& schedule, const std::vector<std::vector<std::string>>& class_spots, DatabaseConnection* db);
+static bool is_valid_schedule(const Schedule& schedule,
+                              const std::vector<std::vector<std::string>>& class_spots,
+                              const std::map<std::string, FormatNeeds>& course_needs);
 
 ScheduleGenerator::ScheduleGenerator(std::shared_ptr<DatabaseConnection> db)
     : db(db),
@@ -26,45 +28,21 @@ bool ScheduleGenerator::packages_conflict(
     // Fast path for day conflicts using standard bit operations (no SIMD needed)
     // First gather all day bits from both packages
     uint8_t days_pkg1 = 0, days_pkg2 = 0;
-    
+
     for (const auto& section : pkg1) days_pkg1 |= section.get_day_bits();
     for (const auto& section : pkg2) days_pkg2 |= section.get_day_bits();
-    
+
     // If there's no overlap in days at all, we can quickly return false
     if ((days_pkg1 & days_pkg2) == 0) {
         return false;  // No shared days, cannot conflict
     }
-    
-    // Day-by-day optimized check with regular bit operations
+
+    // Pair by pair, with the one clash rule (section.h)
     for (const auto& sec1 : pkg1) {
-        uint8_t sec1_days = sec1.get_day_bits();
-        if (sec1_days == 0) continue; // Skip sections with no days
-        
         for (const auto& sec2 : pkg2) {
-            uint8_t sec2_days = sec2.get_day_bits();
-            if (sec2_days == 0) continue; // Skip sections with no days
-            
-            // Check day overlap with fast bit operation
-            uint8_t day_overlap = sec1_days & sec2_days;
-            if (day_overlap == 0) continue; // No overlap on days
-            
-            // Check if either section has no time info
-            if (sec1.get_start_time().empty() || sec1.get_end_time().empty() ||
-                sec2.get_start_time().empty() || sec2.get_end_time().empty() ||
-                sec1.get_start_time() == "TBA" || sec2.get_start_time() == "TBA") {
-                continue;
-            }
-            
-            // Only now check for time overlap - most expensive operation
-            if (TimeUtils::times_overlap(
-                sec1.get_start_time(), sec1.get_end_time(),
-                sec2.get_start_time(), sec2.get_end_time())) {
-                return true; // Conflict found!
-            }
+            if (sections_conflict(sec1, sec2)) return true;
         }
     }
-    
-    // No conflicts found
     return false;
 }
 
@@ -73,6 +51,7 @@ std::vector<SpotOptions> ScheduleGenerator::prepare_spot_options(
         const UserPreferences& prefs) {
 
     std::vector<SpotOptions> result;
+    course_needs_.clear();
 
     std::cout << "Preparing spot options for "
               << class_spots.size() << " spots:\n";
@@ -94,94 +73,23 @@ std::vector<SpotOptions> ScheduleGenerator::prepare_spot_options(
             code.erase(   code.find_last_not_of(" \t\r\n") + 1);
 
             std::cout << "Looking up sections for class: '" << code << "'\n";
-            auto groups = db->find_sections_for_class(code);
-            if (groups.empty()) { std::cerr << "  ✖ no sections\n"; continue; }
+            auto sections = db->query_sections_from_db(code);
+            if (sections.empty()) { std::cerr << "  ✖ no sections\n"; continue; }
 
-            /* filter full sections if user asked for it */
-            if (prefs.get_exclude_full_sections()) {
-                for (auto& g : groups) {
-                    g.erase(std::remove_if(g.begin(), g.end(),
-                       [](const Section& s){
-                           return s.get_num_registered() >= s.get_num_seats();
-                       }), g.end());
-                }
+            std::set<std::string> types;
+            for (const auto& s : sections) types.insert(s.get_section_type());
+            course_needs_[code] = format_needs(types);
+
+            /* ── the course's options (bundles.h), and one line about them ──── */
+            BundleReport report;
+            for (auto& option : build_bundles(sections, prefs.get_exclude_full_sections(),
+                                              &report)) {
+                spot_options.emplace_back(
+                    spot_idx, code,
+                    static_cast<int>(spot_options.size()),
+                    std::move(option));
             }
-            if (std::all_of(groups.begin(), groups.end(),
-                            [](auto& g){ return g.empty(); })) continue;
-
-            /* ── choose anchor group (prefer anything containing \"Lecture\") */
-            int anchor_g = -1;
-            for (size_t gi = 0; gi < groups.size(); ++gi)
-                if (!groups[gi].empty() &&
-                    groups[gi][0].get_section_type().find("Lecture") != std::string::npos) {
-                    anchor_g = static_cast<int>(gi); break;
-                }
-            if (anchor_g == -1) anchor_g = 0;
-            if (groups[anchor_g].empty()) continue;           // safeguard
-
-            /* ── build bundles ───────────────────────────────────────────── */
-            for (const Section& anchor : groups[anchor_g]) {
-                std::vector<std::vector<Section>> lists;
-                bool skip_anchor = false;
-
-                for (size_t gi = 0; gi < groups.size(); ++gi) if (gi != (size_t)anchor_g) {
-                    std::vector<Section> filtered;
-                    for (const Section& s : groups[gi]) {
-                        /* professor-lock filter (relaxed) */
-                        if (!s.get_parent_section_number().empty() &&
-                            !anchor.get_section_number().empty() &&
-                            s.get_parent_section_number() != anchor.get_section_number())
-                            continue;
-                        filtered.push_back(s);
-                    }
-
-                    std::cout << "      anchor " << anchor.get_section_number()
-                              << "   partner-type " << groups[gi][0].get_section_type()
-                              << "   before " << groups[gi].size()
-                              << "   after "  << filtered.size() << '\n';
-
-                    if (filtered.empty()) {         // nothing pairs with this anchor
-                        std::cout << "      ✖ anchor "
-                                  << anchor.get_section_number()
-                                  << " discarded – partner list empty\n";
-                        skip_anchor = true;
-                        break;
-                    }
-                    lists.push_back(std::move(filtered));
-                }
-                if (skip_anchor) continue;
-
-                /* iterative cart-product (lists may be empty) */
-                if (lists.empty()) {
-                    /* class needs only one type → one package per anchor */
-                    std::vector<Section> pkg{anchor};
-                    spot_options.emplace_back(
-                        spot_idx, code,
-                        static_cast<int>(spot_options.size()),
-                        std::move(pkg));
-                } else {
-                    std::vector<size_t> idx(lists.size(), 0);
-                    bool done = false;
-                    while (!done) {
-                        std::vector<Section> pkg; pkg.reserve(1 + lists.size());
-                        pkg.push_back(anchor);
-                        for (size_t k = 0; k < lists.size(); ++k)
-                            pkg.push_back(lists[k][idx[k]]);
-
-                        spot_options.emplace_back(
-                            spot_idx, code,
-                            static_cast<int>(spot_options.size()),
-                            std::move(pkg));
-
-                        /* odometer */
-                        for (size_t k = 0; ; ++k) {
-                            if (k == idx.size()) { done = true; break; }
-                            if (++idx[k] < lists[k].size()) break;
-                            idx[k] = 0;
-                        }
-                    }
-                }
-            } // end anchor loop
+            std::cout << "  " << describe_bundles(code, report) << '\n';
         }     // end class loop
 
         if (!spot_options.empty()) result.push_back(std::move(spot_options));
@@ -407,10 +315,10 @@ std::vector<Schedule> ScheduleGenerator::generate_all_valid_schedules(
     std::cout << "Total schedule building time: " << build_elapsed << "ms for " 
               << current_schedules.size() << " schedules" << std::endl;
     
-    // Filter schedules to only those that fill all spots and have all required section types
+    // Keep only schedules that fill every spot, each with a complete option of its course
     std::vector<Schedule> valid_schedules;
     for (const auto& sched : current_schedules) {
-        if (is_valid_schedule(sched, class_spots, db.get())) {
+        if (is_valid_schedule(sched, class_spots, course_needs_)) {
             valid_schedules.push_back(sched);
             if (valid_schedules.size() >= static_cast<size_t>(limit)) break;
         }
@@ -438,8 +346,10 @@ Schedule ScheduleGenerator::copy_schedule_pooled(const Schedule& src) {
     return new_schedule;
 }
 
-// Helper: returns true if schedule fills all spots and all required section types for each class
-bool is_valid_schedule(const Schedule& schedule, const std::vector<std::vector<std::string>>& class_spots, DatabaseConnection* db) {
+// Helper: returns true if schedule fills all spots, each with a complete option of its course
+static bool is_valid_schedule(const Schedule& schedule,
+                              const std::vector<std::vector<std::string>>& class_spots,
+                              const std::map<std::string, FormatNeeds>& course_needs) {
     // 1. Each spot must be filled by exactly one class from that spot
     if (schedule.size() != class_spots.size()) return false;
     for (size_t spot_idx = 0; spot_idx < class_spots.size(); ++spot_idx) {
@@ -448,16 +358,11 @@ bool is_valid_schedule(const Schedule& schedule, const std::vector<std::vector<s
         if (std::find(class_spots[spot_idx].begin(), class_spots[spot_idx].end(), item.class_code) == class_spots[spot_idx].end())
             return false;
 
-        // 2. For each class, must have all required section types
-        // You may already have a function for this, but here's a generic version:
-        std::set<std::string> required_types = db->get_required_section_types(item.class_code);
-        std::set<std::string> present_types;
-        for (const auto& section : item.sections) {
-            present_types.insert(section.get_section_type());
-        }
-        for (const auto& req : required_types) {
-            if (present_types.count(req) == 0) return false;
-        }
+        // 2. Its option must be one of the course's formats, with one section of each
+        //    type that format needs (bundles.h)
+        const auto course = course_needs.find(item.class_code);
+        if (course == course_needs.end() || !option_is_complete(item.sections, course->second))
+            return false;
     }
     return true;
 }

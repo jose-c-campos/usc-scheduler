@@ -5,11 +5,38 @@
 #include <iostream>
 #include <numeric>
 #include <cmath>
+#include <mutex>
+#include <sstream>
 
 // Helper function for clamping values since std::clamp is C++17
 template<typename T>
 T clamp(const T& value, const T& low, const T& high) {
     return value < low ? low : (value > high ? high : value);
+}
+
+/* ───────────────────────── ranking ────────────────────── */
+namespace {
+// Compares two schedules by their class codes and section numbers, in order: <0, 0 or >0.
+int compare_by_sections(const Schedule& a, const Schedule& b) {
+    const size_t items = std::min(a.size(), b.size());
+    for (size_t i = 0; i < items; ++i) {
+        if (int c = a[i].class_code.compare(b[i].class_code)) return c;
+        const auto& sa = a[i].sections;
+        const auto& sb = b[i].sections;
+        const size_t n = std::min(sa.size(), sb.size());
+        for (size_t j = 0; j < n; ++j) {
+            if (int c = sa[j].get_section_number().compare(sb[j].get_section_number())) return c;
+        }
+        if (sa.size() != sb.size()) return sa.size() < sb.size() ? -1 : 1;
+    }
+    if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
+    return 0;
+}
+}  // namespace
+
+bool ranks_above(double score_a, const Schedule& a, double score_b, const Schedule& b) {
+    if (score_a != score_b) return score_a > score_b;
+    return compare_by_sections(a, b) < 0;
 }
 
 /* ───────────────────────── ctor ───────────────────────── */
@@ -76,26 +103,32 @@ double ScheduleEvaluator::professor_bundle(
         return r;
     };
 
-    double sum_overall=0, sum_course=0, sum_wta=0, sum_diff=0;
-    int cnt = 0;
-
+    std::vector<DatabaseConnection::ProfessorRating> ratings;
     for (const auto& it : sched)
         for (const auto& s : it.sections) {
             std::string prof = s.get_instructor();
             if (prof.empty() || prof=="{}" || prof=="TBA") continue;
             prof.erase(std::remove_if(prof.begin(),prof.end(),
                                       [](char c){return c=='{'||c=='}'||c=='\"';}),prof.end());
-
-            auto r = pull_rating(prof,it.class_code);
-            if (r.quality<=0 && r.course_specific_quality<=0) continue;
-
-            sum_overall += r.quality;
-            sum_course  += (r.course_specific_quality>0 ? r.course_specific_quality
-                                                        : r.quality);   // fallback
-            sum_wta     += r.would_take_again/20.0;       // 0‑5
-            sum_diff    += r.difficulty;
-            ++cnt;
+            ratings.push_back(pull_rating(prof,it.class_code));
         }
+    return professor_points(ratings);
+}
+
+double professor_points(const std::vector<DatabaseConnection::ProfessorRating>& ratings) {
+    double sum_overall=0, sum_course=0, sum_wta=0, sum_diff=0;
+    int cnt = 0;
+
+    for (const auto& r : ratings) {
+        if (r.quality<=0 && r.course_specific_quality<=0) continue;   // unrated
+
+        sum_overall += r.quality;
+        sum_course  += (r.course_specific_quality>0 ? r.course_specific_quality
+                                                    : r.quality);   // fallback
+        sum_wta     += r.would_take_again/20.0;       // 0‑5
+        sum_diff    += r.difficulty;
+        ++cnt;
+    }
 
     if (cnt==0) return 0;
 
@@ -220,38 +253,45 @@ double ScheduleEvaluator::evaluate_schedule_with_cache(
     // Apply a massive base boost to all raw scores to prevent very low scores
     // The +40 baseline ensures even zero-scored schedules get a respectable score
     double boosted_raw = raw + 40.0;
-    
-    // DEBUG: Print raw score components
-    std::cout << "Schedule evaluation - Raw score: " << raw 
-              << " | Boosted: " << boosted_raw << std::endl;
 
     // Maximum-generosity normalization curve - essentially a very flat curve
     // that keeps all scores between 6.0 and 10.0
     double normalized = 0;
+    const char* bracket = "";
     if (boosted_raw >= 60) {  // High scores: 60+ → 8.5-10.0
         normalized = 8.5 + (boosted_raw - 60) * 1.5 / 40.0;
-        std::cout << "Score bracket: High (60+) → " << normalized << std::endl;
+        bracket = "High (60+)";
     } else if (boosted_raw >= 45) {  // Good scores: 45-60 → 7.5-8.5
         normalized = 7.5 + (boosted_raw - 45) * 1.0 / 15.0;
-        std::cout << "Score bracket: Good (45-60) → " << normalized << std::endl;
+        bracket = "Good (45-60)";
     } else {  // All other scores: 0-45 → 6.0-7.5
         normalized = 6.0 + (boosted_raw / 45.0) * 1.5;
-        std::cout << "Score bracket: Baseline (0-45) → " << normalized << std::endl;
+        bracket = "Baseline (0-45)";
     }
-    
+
     // Ensure we stay in the 0-10 range
     normalized = clamp(normalized, 0.0, 10.0);
 
-    // DEBUGGING: Always print score details for low scores
-    if (verbose || normalized < 6.0){
-        print_score_breakdown(parts,sched);
-        std::cout << "TOTAL (0‑100 raw): " << raw << '\n';
-        std::cout << "RAW BREAKDOWN: professor=" << parts["professor"] 
-                  << ", days=" << parts["days"] 
-                  << ", times=" << parts["times"] 
-                  << ", misc=" << parts["misc"] << '\n';
-        std::cout << "NORMALIZED (0-10): " << normalized << '\n';
-        std::cout << "-------------------------------------" << '\n';
+    // Per-schedule detail only with --verbose. It used to print 2 lines for every schedule
+    // scored, and the API streams each line to the student's browser (about 594,600 lines
+    // for BISC 220 + CHEM 105A + WRIT 150). Written as one block, so threads don't
+    // interleave.
+    if (verbose) {
+        std::ostringstream out;
+        out << "Schedule evaluation - Raw score: " << raw
+            << " | Boosted: " << boosted_raw << '\n'
+            << "Score bracket: " << bracket << " → " << normalized << '\n';
+        print_score_breakdown(parts, sched, out);
+        out << "TOTAL (0‑100 raw): " << raw << '\n'
+            << "RAW BREAKDOWN: professor=" << parts["professor"]
+            << ", days=" << parts["days"]
+            << ", times=" << parts["times"]
+            << ", misc=" << parts["misc"] << '\n'
+            << "NORMALIZED (0-10): " << normalized << '\n'
+            << "-------------------------------------" << '\n';
+        static std::mutex print_mutex;
+        std::lock_guard<std::mutex> lock(print_mutex);
+        std::cout << out.str() << std::flush;
     }
     
     return normalized; // Return normalized score instead of raw
@@ -328,11 +368,11 @@ std::vector<Schedule> ScheduleEvaluator::diversify_schedules(
         return fallback;
     }
     
-    // Sort by score
+    // Sort by score, ties by section numbers (ranks_above), so the order is repeatable
     std::vector<std::pair<Schedule, double>> sorted_schedules = complete_schedules;
-    std::sort(sorted_schedules.begin(), sorted_schedules.end(), 
+    std::sort(sorted_schedules.begin(), sorted_schedules.end(),
         [](const auto& a, const auto& b) {
-            return a.second > b.second; // Highest score first
+            return ranks_above(a.second, a.first, b.second, b.first); // Highest score first
         });
     
     // DEBUG: Print top schedule scores
@@ -491,13 +531,14 @@ std::vector<Schedule> ScheduleEvaluator::diversify_schedules(
 
 void ScheduleEvaluator::print_score_breakdown(
         const std::map<std::string,double>& parts,
-        const Schedule& sched) const {
-    std::cout << "\n── Score breakdown ──\n";
+        const Schedule& sched,
+        std::ostream& out) const {
+    out << "\n── Score breakdown ──\n";
     for (auto& [k,v] : parts)
-        std::cout << std::setw(12) << k << ": " << std::fixed
-                  << std::setprecision(2) << v << '\n';
+        out << std::setw(12) << k << ": " << std::fixed
+            << std::setprecision(2) << v << '\n';
     auto [st,et] = get_schedule_time_range(sched);
-    std::cout << "time span  : " << (st<0?"n/a":std::to_string(st))
-              << " - "           << (et<0?"n/a":std::to_string(et))
-              << "\n───────────────\n";
+    out << "time span  : " << (st<0?"n/a":std::to_string(st))
+        << " - "           << (et<0?"n/a":std::to_string(et))
+        << "\n───────────────\n";
 }

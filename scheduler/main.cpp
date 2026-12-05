@@ -6,6 +6,9 @@
 #include <string>
 #include <sstream>
 #include <iomanip> // For std::setprecision
+#include <algorithm>
+#include <set>
+#include <streambuf>
 
 // Function to split a string by delimiter, with additional safety
 std::vector<std::string> split(const std::string& str, char delimiter) {
@@ -51,10 +54,12 @@ std::string safe_string_trim(const char* str) {
     return result;
 }
 
-void parse_args(int argc, char* argv[], 
+void parse_args(int argc, char* argv[],
                 std::vector<std::vector<std::string>>& class_spots,
                 UserPreferences& prefs,
                 bool& output_json,
+                bool& dump_bundles,
+                bool& verbose,
                 std::string& db_name,
                 std::string& db_user,
                 std::string& db_password,
@@ -132,6 +137,12 @@ void parse_args(int argc, char* argv[],
         else if (arg == "--json") {
             output_json = true;
         }
+        else if (arg == "--dump-bundles") {
+            dump_bundles = true;
+        }
+        else if (arg == "--verbose") {
+            verbose = true;  // every schedule's score detail, for debugging by hand
+        }
         else if (arg == "--db-name") {
             if (i + 1 < argc && argv[i+1]) db_name = safe_string(argv[++i]);
         }
@@ -193,7 +204,12 @@ std::string escape_json_string(const std::string& input) {
     return output;
 }
 
-void output_schedules_as_json(const std::vector<std::pair<Schedule, double>>& schedules_with_scores, 
+// A seat count for the JSON: the number, or null when the database doesn't have it.
+std::string seat_count_json(int count) {
+    return count == Section::kUnknownCount ? "null" : std::to_string(count);
+}
+
+void output_schedules_as_json(const std::vector<std::pair<Schedule, double>>& schedules_with_scores,
                              const std::shared_ptr<DatabaseConnection>& db) {
     std::cout << "{\"schedules\":[";
     for (size_t i = 0; i < schedules_with_scores.size(); i++) {
@@ -264,8 +280,8 @@ void output_schedules_as_json(const std::vector<std::pair<Schedule, double>>& sc
                           << "\"instructor\":\"" << escape_json_string(instructor) << "\","
                           << "\"section_number\":\"" << section.get_section_number() << "\","
                           << "\"location\":\"TBA\","
-                          << "\"seats_registered\":" << section.get_num_registered() << ","
-                          << "\"seats_total\":" << section.get_num_seats() << ",";
+                          << "\"seats_registered\":" << seat_count_json(section.get_num_registered()) << ","
+                          << "\"seats_total\":" << seat_count_json(section.get_num_seats()) << ",";
                 std::cout << "\"ratings\":";
                 try {
                     std::string prof_name = section.get_instructor();
@@ -294,8 +310,81 @@ void output_schedules_as_json(const std::vector<std::pair<Schedule, double>>& sc
     std::cout << "]}";
 }
 
+// Sends std::cout to stderr for as long as it lives, so the engine's progress
+// lines don't mix into the JSON printed on stdout.
+class CoutToStderr {
+public:
+    CoutToStderr() : saved_(std::cout.rdbuf(std::cerr.rdbuf())) {}
+    ~CoutToStderr() { std::cout.rdbuf(saved_); }
+    CoutToStderr(const CoutToStderr&) = delete;
+    CoutToStderr& operator=(const CoutToStderr&) = delete;
+private:
+    std::streambuf* saved_;
+};
+
+// --dump-bundles: print every option ("bundle") the engine builds for each
+// requested course, as JSON, then exit without scoring anything.
+// - Each course goes through the same single-course generation a student's
+//   search runs before scoring, so the output follows --preferences' exclude-full
+//   flag (on by default).
+// - An option is its section numbers in the engine's own order (the lecture
+//   first). Options are sorted, so the output is stable.
+// - The engine's progress lines go to stderr. They also say why a lecture was
+//   left out ("anchor N discarded – partner list empty").
+// Used by the golden tests and the full-term diff (scheduler/tests/).
+void dump_bundles_as_json(const std::vector<std::vector<std::string>>& class_spots,
+                          const UserPreferences& prefs,
+                          const std::shared_ptr<DatabaseConnection>& db,
+                          const std::string& semester) {
+    std::vector<std::string> codes;  // each course once, in request order
+    std::set<std::string> seen;
+    for (const auto& spot : class_spots)
+        for (const auto& code : spot)
+            if (!code.empty() && seen.insert(code).second) codes.push_back(code);
+
+    // Built in full before printing, so an error can't leave half a document on stdout.
+    std::ostringstream out;
+    out << "{\"semester\":\"" << escape_json_string(semester) << "\""
+        << ",\"exclude_full\":" << (prefs.get_exclude_full_sections() ? "true" : "false")
+        << ",\"courses\":[";
+    ScheduleGenerator generator(db);
+    for (size_t c = 0; c < codes.size(); ++c) {
+        size_t sections_in_db = 0;
+        std::vector<std::vector<std::string>> options;
+        {
+            CoutToStderr quiet;
+            for (const auto& group : db->find_sections_for_class(codes[c]))
+                sections_in_db += group.size();
+            const std::vector<std::vector<std::string>> one_course{{codes[c]}};
+            for (const auto& schedule : generator.generate_all_valid_schedules(one_course, prefs))
+                for (const auto& item : schedule) {
+                    std::vector<std::string> numbers;
+                    for (const auto& section : item.sections)
+                        numbers.push_back(section.get_section_number());
+                    options.push_back(std::move(numbers));
+                }
+        }
+        std::sort(options.begin(), options.end());
+
+        out << (c > 0 ? ",\n" : "\n")
+            << "{\"code\":\"" << escape_json_string(codes[c]) << "\""
+            << ",\"sections_in_db\":" << sections_in_db << ",\"options\":[";
+        for (size_t o = 0; o < options.size(); ++o) {
+            out << (o > 0 ? "," : "") << "[";
+            for (size_t s = 0; s < options[o].size(); ++s)
+                out << (s > 0 ? "," : "") << "\"" << escape_json_string(options[o][s]) << "\"";
+            out << "]";
+        }
+        out << "]}";
+    }
+    out << "]}";
+    std::cout << out.str() << std::endl;
+}
+
 int main(int argc, char* argv[]) {
     bool output_json = false;
+    bool dump_bundles = false;
+    bool verbose = false;
     try {
         std::vector<std::vector<std::string>> class_spots;
         UserPreferences prefs;
@@ -319,8 +408,16 @@ int main(int argc, char* argv[]) {
                 try { db_port = std::stoi(db_port_env); } catch (...) {}
             }
         } catch (...) {}
-        parse_args(argc, argv, class_spots, prefs, output_json, db_name, db_user, db_password, db_host, db_port, semester);
-        if (class_spots.empty()) {
+        parse_args(argc, argv, class_spots, prefs, output_json, dump_bundles, verbose, db_name, db_user, db_password, db_host, db_port, semester);
+        if (class_spots.empty() && !dump_bundles) {
+            if (output_json) {
+                // The caller (the API) sent no courses: no schedules. It used to get the demo
+                // courses below instead, schedules for classes nobody asked for. Nothing to
+                // look up, so this doesn't connect to the database.
+                std::cout << "{\"schedules\":[]}" << std::endl;
+                return 0;
+            }
+            // Demo courses, only for running the engine by hand with no --class-spots.
             class_spots = {
                 {"CSCI 103", "CSCI 104"},
                 {"WRIT 150"},
@@ -340,7 +437,11 @@ int main(int argc, char* argv[]) {
                 db_name, db_user, db_password, db_host, db_port, semester
             );
         } catch (...) { throw; }
-        Scheduler scheduler(db, output_json);
+        if (dump_bundles) {
+            dump_bundles_as_json(class_spots, prefs, db, semester);
+            return 0;
+        }
+        Scheduler scheduler(db, output_json, verbose);
         auto schedules_with_scores = scheduler.build_schedule(class_spots, prefs, 10, output_json);
         if (output_json) {
             output_schedules_as_json(schedules_with_scores, db);
@@ -354,13 +455,13 @@ int main(int argc, char* argv[]) {
         return 0;
     }
     catch (const std::exception& e) {
-        if (output_json) {
+        if (output_json || dump_bundles) {
             std::cout << "{\"error\":\"" << escape_json_string(e.what()) << "\"}" << std::endl;
         }
         return 1;
     }
     catch (...) {
-        if (output_json) {
+        if (output_json || dump_bundles) {
             std::cout << "{\"error\":\"Unknown fatal error occurred\"}" << std::endl;
         }
         return 1;

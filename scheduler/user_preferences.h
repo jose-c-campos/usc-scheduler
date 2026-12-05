@@ -61,7 +61,10 @@ public:
     
     // Preference getters
     int get_time_of_day_preference() const;
-    std::vector<std::string> get_days_off() const;
+    // A reference, not a copy: day_bundle took begin() and end() from two separate calls,
+    // which were two different temporary vectors (undefined behaviour; a segfault on
+    // every search with a day off, in the production build).
+    const std::vector<std::string>& get_days_off() const;
     int get_lecture_length_preference() const;
     bool get_avoid_labs() const;
     bool get_avoid_discussions() const;

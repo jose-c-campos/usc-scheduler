@@ -17,8 +17,34 @@ T clamp(const T& value, const T& low, const T& high) {
     return value < low ? low : (value > high ? high : value);
 }
 
-Scheduler::Scheduler(std::shared_ptr<DatabaseConnection> db, bool silent_mode) 
-    : db_(db), silent_mode_(silent_mode), generator(db), evaluator(db) {
+void wait_all_then_rethrow(std::vector<std::future<void>>& tasks) {
+    for (auto& task : tasks) task.wait();
+    for (auto& task : tasks) task.get();  // rethrows the first stored exception
+}
+
+void TopSchedules::offer(double score, const Schedule& schedule) {
+    if (heap_.size() < capacity_) {
+        heap_.emplace(score, schedule);
+    } else if (capacity_ > 0 &&
+               ranks_above(score, schedule, heap_.top().first, heap_.top().second)) {
+        heap_.pop();
+        heap_.emplace(score, schedule);
+    }
+}
+
+std::vector<std::pair<Schedule, double>> TopSchedules::take_best_first() {
+    std::vector<std::pair<Schedule, double>> best_first;
+    best_first.reserve(heap_.size());
+    while (!heap_.empty()) {  // worst first
+        best_first.emplace_back(heap_.top().second, heap_.top().first);
+        heap_.pop();
+    }
+    std::reverse(best_first.begin(), best_first.end());
+    return best_first;
+}
+
+Scheduler::Scheduler(std::shared_ptr<DatabaseConnection> db, bool silent_mode, bool verbose)
+    : db_(db), silent_mode_(silent_mode), verbose_(verbose), generator(db), evaluator(db) {
 }
 
 std::vector<std::pair<Schedule, double>> Scheduler::build_schedule(
@@ -62,16 +88,10 @@ std::vector<std::pair<Schedule, double>> Scheduler::build_schedule(
     
     // Shared data structures need mutex protection
     std::mutex top_schedules_mutex;
-    
-    // Min heap to store only the top_n schedules
-    // We use negative scores to make it a max heap for highest scores
-    std::priority_queue<
-        std::pair<double, Schedule>,
-        std::vector<std::pair<double, Schedule>>,
-        std::function<bool(const std::pair<double, Schedule>&, const std::pair<double, Schedule>&)>
-    > top_schedules([](const auto& a, const auto& b) {
-        return a.first > b.first; // Min heap (keeping lowest scores)
-    });
+
+    // The top_n schedules, ties broken by section numbers, so the answer doesn't
+    // depend on which thread gets to the lock first
+    TopSchedules top_schedules(static_cast<size_t>(std::max(top_n, 0)));
     
     // For time tracking
     std::atomic<int> progress(0);
@@ -100,18 +120,12 @@ std::vector<std::pair<Schedule, double>> Scheduler::build_schedule(
             
             // Evaluate this schedule using thread-local evaluator and cache
             double score = thread_evaluator.evaluate_schedule_with_cache(
-                schedule, user_prefs, false, local_cache);
+                schedule, user_prefs, verbose_, local_cache);
             
             // Thread-safe update of the shared top schedules
             {
                 std::lock_guard<std::mutex> lock(top_schedules_mutex);
-                if (top_schedules.size() < static_cast<size_t>(top_n)) {
-                    top_schedules.emplace(score, schedule);
-                } 
-                else if (score > top_schedules.top().first) {
-                    top_schedules.pop();
-                    top_schedules.emplace(score, schedule);
-                }
+                top_schedules.offer(score, schedule);
             }
             
             // Update progress counter
@@ -151,10 +165,8 @@ std::vector<std::pair<Schedule, double>> Scheduler::build_schedule(
         futures.push_back(std::async(std::launch::async, worker_function, start_idx, end_idx));
     }
     
-    // Wait for all threads to complete
-    for (auto& future : futures) {
-        future.wait();
-    }
+    // Wait for all threads to complete; a thread's error fails the search
+    wait_all_then_rethrow(futures);
     
     // Final timing
     auto end_time = std::chrono::high_resolution_clock::now();
@@ -164,25 +176,8 @@ std::vector<std::pair<Schedule, double>> Scheduler::build_schedule(
                 << " schedules (" << (total_elapsed / (double)all_schedules.size()) << "ms per schedule)" << std::endl;
     }
     
-    // Convert top schedules to result vector
-    std::vector<Schedule> result;
-    result.reserve(top_schedules.size());
-    
-    // Extract all elements from the heap in ascending score order
-    std::vector<std::pair<double, Schedule>> sorted_schedules;
-    while (!top_schedules.empty()) {
-        sorted_schedules.push_back(top_schedules.top());
-        top_schedules.pop();
-    }
-    
-    // Reverse to get descending order (highest scores first)
-    std::reverse(sorted_schedules.begin(), sorted_schedules.end());
-    
-    // Convert to vector of {Schedule, score} pairs
-    std::vector<std::pair<Schedule, double>> schedules_with_scores;
-    for (const auto& [score, schedule] : sorted_schedules) {
-        schedules_with_scores.push_back({schedule, score});
-    }
+    // {Schedule, score} pairs, highest score first
+    std::vector<std::pair<Schedule, double>> schedules_with_scores = top_schedules.take_best_first();
     
     // Apply diversity algorithm to get varied schedules
     if (!silent_mode_) {
