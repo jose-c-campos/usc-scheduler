@@ -76,6 +76,8 @@ def test_names_that_match(usc, first, last):
     ("Michael Chen", "Mike Shuo-Wei", "Chen"),
     ("D. Sokol", "Ann", "Sokol"),                         # an initial must agree
     ("T.J. Wong", "T.R.", "Wong"),
+    ("T.J. Wong", "Yu Ting", "Wong"),                     # an initial stands for a first name, not a middle one
+    ("Lenard Smith", "Stacy L", "Smith"),                 # (both found in the Phase 2 sample, 2026-12-05)
     ("Brad Sparks", "Charles", "Sparks"),                 # RMP's first name isn't one USC lists
     ("Kim", "Anna", "Kim"),                               # one word: never a match
     ("Anna Kim", "", "Kim"),

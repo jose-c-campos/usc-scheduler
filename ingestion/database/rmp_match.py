@@ -8,9 +8,9 @@ all three hold, otherwise the name gets no rating:
 2. Name: first and last name equal, ignoring case, accents, punctuation, hyphens and spaces
    ("T.J. Wong" = "TJ Wong"). Variants come only from the two names themselves, never from a nickname list:
    a second name in parentheses ("Eunjin (Anna) Kim"), any given name listed ("W. Martin Kast" ~ "Martin
-   Kast"), an initial ("D. Sokol" ~ "Daniel Sokol"), a compound or hyphenated surname's full form or either
-   part ("Barrington-Trimis" ~ "Barrington"). A generational suffix (Jr, Sr, II, III, IV) isn't part of
-   the last name.
+   Kast"), a first-name initial ("D. Sokol" ~ "Daniel Sokol"), a compound or hyphenated surname's full form
+   or either part ("Barrington-Trimis" ~ "Barrington"). A generational suffix (Jr, Sr, II, III, IV) isn't
+   part of the last name (the user, 2026-12-05).
 3. Course: at least one review is for a course this name teaches or taught in a semester the DB holds,
    by exact code after removing spaces and punctuation ("PHIL317" = "PHIL 317"; "PHYS135" is not
    "PHYS 135A"). The same subject or school doesn't count, and RMP's department is never evidence.
@@ -66,6 +66,7 @@ def is_initials(token: str) -> bool:
 class Given(NamedTuple):
     key: str        # folded, e.g. 'martin', 'tj'
     initial: bool   # an initial or a run of initials ('D.', 'T.J.')
+    first: bool     # a first name (the first word, or a name in parentheses): the only kind an initial stands for
 
 
 def _split_parens(text: str) -> tuple[str, list[str]]:
@@ -88,9 +89,10 @@ def _drop_suffix(words: list[str], keep: int) -> list[str]:
 
 
 def _given(words: list[str], extra: list[str] = ()) -> list[Given]:
-    tokens = [Given(fold(w), is_initials(w)) for w in [*words, *extra]]
+    tokens = [Given(fold(w), is_initials(w), i == 0) for i, w in enumerate(words)]
+    tokens += [Given(fold(w), is_initials(w), True) for w in extra]
     if len(words) > 1:  # 'M G' -> 'mg', 'Bo Hyun' -> 'bohyun', 'W. Martin' -> 'wmartin'
-        tokens.append(Given(fold("".join(words)), False))
+        tokens.append(Given(fold("".join(words)), False, False))
     return [t for t in tokens if t.key]
 
 
@@ -125,13 +127,15 @@ def rmp_reading(first: str | None, last: str | None) -> tuple[list[Given], set[s
 
 
 def _given_compatible(a: Given, b: Given) -> bool:
+    """Equal given names match in any position (middle names included). An initial stands only for a first name:
+    'D. Sokol' ~ 'Daniel Sokol', but 'Lenard Smith' isn't 'Stacy L Smith' and 'T.J. Wong' isn't 'Yu Ting Wong'."""
     if a.key == b.key:
         return True
+    if not (a.initial or b.initial) or not (a.first and b.first):
+        return False
     if a.initial and b.initial:  # 'D.' ~ 'D.J.', but 'T.J.' isn't 'T.R.'
         return (len(a.key) == 1 or len(b.key) == 1) and a.key[0] == b.key[0]
-    if a.initial or b.initial:   # 'D.' ~ 'Daniel'
-        return a.key[0] == b.key[0]
-    return False
+    return a.key[0] == b.key[0]  # 'D.' ~ 'Daniel'
 
 
 def names_match(usc_name: str, rmp_first: str | None, rmp_last: str | None) -> bool:
