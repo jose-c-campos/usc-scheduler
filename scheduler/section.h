@@ -23,7 +23,7 @@ public:
             int num_seats,
             std::string instructor = "",
             std::string section_number = "",
-            std::string parent_section_number = ""); // Added parent_section_number
+            std::string link_letter = "");
     
     // Methods - declarations only, no implementations here
     std::string get_section_type() const;
@@ -39,8 +39,9 @@ public:
     // An unknown capacity is never full, and an unknown enrolment counts as 0.
     bool is_full() const;
 
-    // These are the ones causing redefinition errors - remove implementations
-    std::string get_parent_section_number() const; // Remove { return parent_section_number; }
+    // USC's link letter (sections.bundle_key), or "" when it has none. It says which
+    // sections pair: build_bundles (bundles.h) groups a course's sections by it.
+    const std::string& get_link_letter() const;
     std::string get_start_time() const;  // Remove any implementation
     std::string get_end_time() const;    // Remove any implementation
     uint8_t get_day_bits() const;        // Mon 0x01, Tue 0x02, ... Sun 0x40; 0 when no days
@@ -55,7 +56,7 @@ private:
     int num_seats;
     std::string instructor;
     std::string section_number;
-    std::string parent_section_number;
+    std::string link_letter;
     // Computed once from meeting_days: conflict checks read it for every pair of sections.
     uint8_t day_bits = 0;
 

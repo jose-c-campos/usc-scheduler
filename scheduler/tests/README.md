@@ -20,7 +20,7 @@ Three layers, all run by the `engine-tests` CI job on every pull request:
 |---|---|
 | Reported by students | BUAD 307, CORE 103, AME 308, BUAD 311, CHEM 105A |
 | Sticky vs shared discussions and quizzes | CHEM 105A (sticky), TAC 115 and CSCI 170 (shared), CSCI 457 (two sticky groups) |
-| Lectures that are never offered today | ACCT 371, PHYS 135A |
+| Lectures the old single-parent link hid (fixed by link letters) | ACCT 371, PHYS 135A |
 | Link-letter controls | COLT 102 (orphan letter), CE 108, EE 510, MATH 511A |
 | Labs that overlap their own lecture | BISC 220 |
 | A combined format that still needs a quiz and a lab | CHEM 115B |
@@ -67,7 +67,10 @@ python3 scheduler/tests/full_term_diff.py diff before.json after.json --expect "
 scheduler/build-test/scheduler --dump-bundles --semester 20271 --class-spots "AME 308" \
   --preferences "no-preference|none|no-preference|0|0|1"   # last field: exclude full sections
 ```
-- The engine's progress lines go to stderr. They also say why a lecture was left out.
+- The engine's progress lines go to stderr, one per course, e.g.
+  `[Bundles] AME 308: 2 options from 3 lectures (1 full)`. The line names any lecture left
+  with no option and why: `no option for 17218 (no Quiz)` (nothing of a needed type pairs
+  with it), or `(every combination clashes)`.
 - On production, the same command answers "why isn't section X offered?".
 
 **See how each schedule was scored:** add `--verbose` to a normal search. It prints every schedule's score breakdown, so keep the search small. The API never passes it: every line the engine prints reaches the student's browser.

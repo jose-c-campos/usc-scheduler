@@ -40,9 +40,11 @@ struct BundleReport {
     size_t anchors = 0;       // sections of a format type (lectures), full ones included
     size_t full_anchors = 0;  // anchors hidden because they're full (exclude-full)
     // Anchors left with no option, each with why: "no Discussion" when no section of a
-    // needed type pairs with it, or "every combination clashes".
+    // needed type pairs with it, or "every combination clashes" (or "mixes letter
+    // groups", the guard in rule 2 below).
     std::vector<std::pair<std::string, std::string>> no_option;
     size_t clashing = 0;      // combinations dropped because two of their sections overlap
+    size_t mixed_groups = 0;  // dropped because their fallback partners mix letter groups
 };
 
 // The course's log line, e.g.
@@ -54,14 +56,25 @@ std::string describe_bundles(const std::string& course, const BundleReport& repo
 // first, then one partner per needed type, in type order.
 // 1. Anchors: every section of a format type (format_needs). Plain and combined lectures
 //    are alternatives.
-// 2. Partners: for each type the anchor's format needs, the sections of that type that
-//    pair with it: those with no parent, or whose parent is the anchor.
+// 2. Partners, by USC's link letters (Section::get_link_letter). Each section belongs to
+//    a group: its letter, or "no letter". A group with an anchor in it is nested under
+//    its anchors (sticky); any other group is free, shared by every anchor: an orphan
+//    letter, or the no-letter group when every lecture has a letter. For each type the
+//    anchor's format needs:
+//    - tier 1: the sections of that type in the anchor's own group or a free group;
+//    - tier 2, only if tier 1 has none: every section of that type (e.g. a no-letter
+//      lecture whose course has one discussion, lettered).
+//    The tiers are decided from all sections, full ones included: a full partner in the
+//    anchor's own group never sends it to another group's, and a full lecture still
+//    owns its group. Partners taken from tier 2 must all come from one group.
 // 3. With exclude_full, full anchors and full partners are left out.
 // 4. Each anchor with one partner of each needed type, in every combination. An anchor
 //    left with nothing of a needed type has no option.
 // 5. No clashes inside an option: a combination where two sections meet on a common day
 //    at overlapping times is dropped (sections_conflict, the rule used between courses;
 //    TBA times never clash).
+// The worked examples (CHEM 105A's sticky quizzes, TAC 115's and CSCI 170's shared ones,
+// CSCI 457's two groups, ...) are unit tests in scheduler/tests/unit/bundles_test.cpp.
 // Sections are taken in section-number order, so the options come out in the same order
 // whatever order the database returns them in; the first partner type turns fastest.
 //

@@ -89,11 +89,13 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
     
     check_connection();
     
+    // bundle_key is USC's link letter, which says which sections pair (bundles.h). The
+    // scraper's parent link (parent_section_id) can name only one lecture, so pairing
+    // doesn't use it any more.
     const char* query = "SELECT s.type, s.days_of_week, s.start_time, s.end_time, "
                        "s.location, s.num_students_enrolled, s.num_seats, "
-                       "s.instructors, s.section_number, p.section_number as parent_section_number "
+                       "s.instructors, s.section_number, NULLIF(s.bundle_key, '') AS link_letter "
                        "FROM sections s "
-                       "LEFT JOIN sections p ON s.parent_section_id = p.id "
                        "JOIN courses c ON s.course_id = c.id "
                        "WHERE c.code = $1 AND c.semester = $2";
     
@@ -138,8 +140,7 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
                                               : std::stoi(PQgetvalue(result, i, 6));
         std::string instructor = PQgetvalue(result, i, 7);
         std::string section_number = PQgetvalue(result, i, 8);
-        std::string parent_section_number = PQgetisnull(result, i, 9) ? 
-            "" : PQgetvalue(result, i, 9);
+        std::string link_letter = PQgetisnull(result, i, 9) ? "" : PQgetvalue(result, i, 9);
         
         // Parse meeting days
         std::vector<std::string> meeting_days;
@@ -149,7 +150,6 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
             meeting_days.push_back(day);
         }
         
-        // Create section with parent_section_number
         sections.emplace_back(
             section_type,
             meeting_days,
@@ -159,7 +159,7 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
             seats,
             instructor,
             section_number,
-            parent_section_number  // Add parent section number
+            link_letter
         );
     }
     

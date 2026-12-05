@@ -12,7 +12,7 @@ Section::Section(std::string sectionType,
                  int num_seats,
                  std::string instructor,
                  std::string section_number,
-                 std::string parent_section_number)
+                 std::string link_letter)
     : sectionType(sectionType),
       meeting_days(meeting_days),
       meeting_times(meeting_times),
@@ -21,7 +21,7 @@ Section::Section(std::string sectionType,
       num_seats(num_seats),
       instructor(instructor),
       section_number(section_number),
-      parent_section_number(parent_section_number) {
+      link_letter(link_letter) {
     
     // Process the meeting days
     for (const auto& day_string : meeting_days) {
@@ -114,9 +114,8 @@ std::string Section::get_end_time() const {
     return meeting_times.second;
 }
 
-// Add parent section number getter
-std::string Section::get_parent_section_number() const {
-    return parent_section_number;
+const std::string& Section::get_link_letter() const {
+    return link_letter;
 }
 
 // Implement other getters that might be missing

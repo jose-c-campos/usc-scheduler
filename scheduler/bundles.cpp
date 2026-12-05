@@ -19,14 +19,6 @@ std::set<std::string> parts_of(const std::string& type) {
     return parts;
 }
 
-// Partners pair with an anchor through the scraper's parent link: a section with no parent
-// goes with every anchor, one with a parent only with that anchor.
-bool pairs_with(const Section& anchor, const Section& partner) {
-    const std::string parent = partner.get_parent_section_number();
-    return parent.empty() || anchor.get_section_number().empty() ||
-           parent == anchor.get_section_number();
-}
-
 }  // namespace
 
 FormatNeeds format_needs(const std::set<std::string>& course_types) {
@@ -86,6 +78,10 @@ std::string describe_bundles(const std::string& course, const BundleReport& repo
         line << "; " << report.clashing << " clashing combination"
              << (report.clashing == 1 ? "" : "s") << " dropped";
     }
+    if (report.mixed_groups > 0) {
+        line << "; " << report.mixed_groups << " combination"
+             << (report.mixed_groups == 1 ? "" : "s") << " mixing letter groups dropped";
+    }
     return line.str();
 }
 
@@ -107,6 +103,14 @@ std::vector<std::vector<Section>> build_bundles(const std::vector<Section>& sect
     for (const Section* s : sorted) types.insert(s->get_section_type());
     const FormatNeeds needs = format_needs(types);
 
+    // The link-letter groups ("" = no letter) that have an anchor, full ones included. A
+    // partner in one of them is nested under that group's lectures; a partner in any other
+    // group is free, shared by every lecture.
+    std::set<std::string> anchor_groups;
+    for (const Section* s : sorted) {
+        if (needs.count(s->get_section_type())) anchor_groups.insert(s->get_link_letter());
+    }
+
     std::vector<std::vector<Section>> options;
     for (const Section* anchor : sorted) {
         const auto format = needs.find(anchor->get_section_type());
@@ -119,39 +123,64 @@ std::vector<std::vector<Section>> build_bundles(const std::vector<Section>& sect
 
         // One list per needed type: the sections that pair with this anchor.
         std::vector<std::vector<const Section*>> partners;
+        std::vector<bool> by_fallback;         // per list: taken from tier 2
         const std::string* missing = nullptr;  // a needed type nothing pairs with
         for (const std::string& type : format->second) {
-            std::vector<const Section*> paired;
+            // Tier 1: the anchor's own group, plus free groups. Tier 2, only when tier 1 has
+            // nothing of this type: every section of it. Decided from all sections, so a
+            // full own-group partner never sends the anchor to another group's.
+            std::vector<const Section*> tier1, tier2;
             for (const Section* s : sorted) {
-                if (s->get_section_type() != type || !pairs_with(*anchor, *s)) continue;
-                if (exclude_full && s->is_full()) continue;
-                paired.push_back(s);
+                if (s->get_section_type() != type) continue;
+                tier2.push_back(s);
+                const std::string& group = s->get_link_letter();
+                if (group == anchor->get_link_letter() || !anchor_groups.count(group)) {
+                    tier1.push_back(s);
+                }
+            }
+            const bool fallback = tier1.empty();
+            std::vector<const Section*> paired;
+            for (const Section* s : fallback ? tier2 : tier1) {
+                if (!(exclude_full && s->is_full())) paired.push_back(s);
             }
             if (paired.empty()) {
                 missing = &type;
                 break;
             }
             partners.push_back(std::move(paired));
+            by_fallback.push_back(fallback);
         }
         if (missing) {
             r.no_option.emplace_back(anchor->get_section_number(), "no " + *missing);
             continue;
         }
 
-        // Every combination: the anchor, then one section of each needed type, unless two
-        // of its sections overlap. An odometer over the lists, the first type turning fastest.
+        // Every combination: the anchor, then one section of each needed type, unless its
+        // fallback partners come from two letter groups, or two of its sections overlap.
+        // An odometer over the lists, the first type turning fastest.
         const size_t built_before = options.size();
+        size_t clashed = 0, mixed = 0;
         std::vector<const Section*> combination(1 + partners.size());
         combination[0] = anchor;
         std::vector<size_t> idx(partners.size(), 0);
         while (true) {
             for (size_t k = 0; k < partners.size(); ++k) combination[k + 1] = partners[k][idx[k]];
+            const std::string* fallback_group = nullptr;
+            bool mixes_groups = false;
+            for (size_t k = 0; k < partners.size() && !mixes_groups; ++k) {
+                if (!by_fallback[k]) continue;
+                const std::string& group = combination[k + 1]->get_link_letter();
+                if (!fallback_group) fallback_group = &group;
+                else mixes_groups = *fallback_group != group;
+            }
             bool clash = false;
-            for (size_t i = 0; i < combination.size() && !clash; ++i)
+            for (size_t i = 0; i < combination.size() && !clash && !mixes_groups; ++i)
                 for (size_t j = i + 1; j < combination.size() && !clash; ++j)
                     clash = sections_conflict(*combination[i], *combination[j]);
-            if (clash) {
-                ++r.clashing;
+            if (mixes_groups) {
+                ++mixed;
+            } else if (clash) {
+                ++clashed;
             } else {
                 std::vector<Section> option;
                 option.reserve(combination.size());
@@ -166,8 +195,13 @@ std::vector<std::vector<Section>> build_bundles(const std::vector<Section>& sect
             }
             if (k == idx.size()) break;  // every combination tried
         }
+        r.clashing += clashed;
+        r.mixed_groups += mixed;
         if (options.size() == built_before) {
-            r.no_option.emplace_back(anchor->get_section_number(), "every combination clashes");
+            r.no_option.emplace_back(anchor->get_section_number(),
+                                     mixed == 0     ? "every combination clashes"
+                                     : clashed == 0 ? "every combination mixes letter groups"
+                                                    : "every combination clashes or mixes letter groups");
         }
     }
     r.options = options.size();

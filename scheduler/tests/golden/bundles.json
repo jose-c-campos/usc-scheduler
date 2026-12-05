@@ -1,28 +1,22 @@
 {
 "about": "Expected options (bundles) per course with exclude-full on and off, on the frozen fixture scheduler/tests/fixtures/spring2027.sql. An option is a set of section numbers. Written from USC's pairing rules and enrolment evidence; the user reviews the five named courses (AME 308, BUAD 307, BUAD 311, CHEM 105A, CORE 103) against WebReg. known_bug marks what today's engine gets wrong: the runner reports those as known failures, and fails if one passes (unless its bug is non-strict), so each marker comes off with its fix.",
 "semester": "20271",
-"bugs": {
-  "bug2": {
-   "fixed_in": "Phase 3",
-   "strict": true,
-   "what": "Partners are paired through one scraped parent lecture instead of USC's link letters (bundle_key)."
-  }
- },
+"bugs": {},
 "sections_in_fixture": {"ACCT 371": 3, "AME 308": 5, "BISC 220": 45, "BUAD 307": 24, "BUAD 311": 9, "CE 108": 3, "CHEM 105A": 30, "CHEM 115B": 6, "COLT 102": 5, "CORE 103": 10, "CSCI 170": 7, "CSCI 457": 7, "EE 510": 4, "MATH 511A": 4, "PHYS 135A": 15, "TAC 115": 10},
 "entries": [
   {"course": "ACCT 371", "exclude_full": true, "why": "All three sections are full (52/52, 52/52, 104/104).",
    "expected": []},
-  {"course": "ACCT 371", "exclude_full": false, "known_bug": ["bug2"], "why": "Both lectures take the only discussion, 14044 (104 = 52 + 52). 14040 has no letter and no discussion of its own, so it falls back to 14044. Today 14040 is never offered.",
+  {"course": "ACCT 371", "exclude_full": false, "why": "Both lectures take the only discussion, 14044 (104 = 52 + 52). 14040 has no letter and no discussion of its own, so it falls back to 14044. Before Phase 3, 14040 was never offered.",
    "expected": [
      ["14040", "14044"],
      ["14041", "14044"]
    ]},
-  {"course": "AME 308", "exclude_full": true, "known_bug": ["bug2"], "why": "Singer 28735 + 28935 (letter A). Staelens's discussion 28936 is shared by both B lectures (45 = 25 + 20); 28736 is full, so only Monday's 28737. Today Staelens isn't offered at all.",
+  {"course": "AME 308", "exclude_full": true, "why": "Singer 28735 + 28935 (letter A). Staelens's discussion 28936 is shared by both B lectures (45 = 25 + 20); 28736 is full, so only Monday's 28737. Before Phase 3, Staelens wasn't offered at all.",
    "expected": [
      ["28735", "28935"],
      ["28737", "28936"]
    ]},
-  {"course": "AME 308", "exclude_full": false, "known_bug": ["bug2"], "why": "28735 + 28935 (A); both B lectures, 28736 and 28737, with 28936 (45 = 25 + 20).",
+  {"course": "AME 308", "exclude_full": false, "why": "28735 + 28935 (A); both B lectures, 28736 and 28737, with 28936 (45 = 25 + 20).",
    "expected": [
      ["28735", "28935"],
      ["28736", "28936"],
@@ -363,13 +357,13 @@
      ["30295", "30343", "30373"],
      ["30295", "30343", "30377"]
    ]},
-  {"course": "CSCI 457", "exclude_full": true, "known_bug": ["bug2"], "why": "Two sticky groups: 30478 or 30591 (no letter) with 30593 + 30997; the D lecture 30595 with 30594 + 30990. Today 30595 is also paired with the no-letter group's sections.",
+  {"course": "CSCI 457", "exclude_full": true, "why": "Two sticky groups: 30478 or 30591 (no letter) with 30593 + 30997; the D lecture 30595 with 30594 + 30990. Before Phase 3, 30595 was also paired with the no-letter group's sections.",
    "expected": [
      ["30478", "30593", "30997"],
      ["30591", "30593", "30997"],
      ["30594", "30595", "30990"]
    ]},
-  {"course": "CSCI 457", "exclude_full": false, "known_bug": ["bug2"], "why": "Same 3: nothing is full.",
+  {"course": "CSCI 457", "exclude_full": false, "why": "Same 3: nothing is full.",
    "expected": [
      ["30478", "30593", "30997"],
      ["30591", "30593", "30997"],
@@ -387,19 +381,19 @@
      ["30554", "30556"],
      ["30556", "30558"]
    ]},
-  {"course": "MATH 511A", "exclude_full": true, "known_bug": ["bug2"], "why": "Two sticky groups: 41082 (A) with lab 41059 (A); 41084 with lab 41085 (no letter, both TBA). Today 41082 also gets 41085.",
+  {"course": "MATH 511A", "exclude_full": true, "why": "Two sticky groups: 41082 (A) with lab 41059 (A); 41084 with lab 41085 (no letter, both TBA). Before Phase 3, 41082 also got 41085.",
    "expected": [
      ["41059", "41082"],
      ["41084", "41085"]
    ]},
-  {"course": "MATH 511A", "exclude_full": false, "known_bug": ["bug2"], "why": "Same 2: nothing is full.",
+  {"course": "MATH 511A", "exclude_full": false, "why": "Same 2: nothing is full.",
    "expected": [
      ["41059", "41082"],
      ["41084", "41085"]
    ]},
   {"course": "PHYS 135A", "exclude_full": true, "why": "The only discussion, 50341, is full (235/235), so there is no option.",
    "expected": []},
-  {"course": "PHYS 135A", "exclude_full": false, "known_bug": ["bug2"], "why": "Every lecture takes the only discussion, 50341 (235 = 93 + 60 + 82); the no-letter 50342 and 50343 by fallback. 50340 (A) takes the no-letter labs by fallback. Each lecture with each lab it doesn't overlap: 9 + 7 + 10 = 26. Today only 50340 is offered (before Phase 2, with the labs that overlap it too).",
+  {"course": "PHYS 135A", "exclude_full": false, "why": "Every lecture takes the only discussion, 50341 (235 = 93 + 60 + 82); the no-letter 50342 and 50343 by fallback. 50340 (A) takes the no-letter labs by fallback. Each lecture with each lab it doesn't overlap: 9 + 7 + 10 = 26. Before Phase 3, only 50340 was offered (and before Phase 2, with the labs that overlap it too).",
    "expected": [
      ["50340", "50341", "50346"],
      ["50340", "50341", "50347"],
