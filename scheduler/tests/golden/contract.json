@@ -2,24 +2,22 @@
 "about": "Real multi-course --json searches on the fixture, checked the way the API and frontend rely on the output. Each search keeps its total small (10 schedules or fewer today) where a bug must show, so today's failures don't depend on how score ties fall. 'known' maps a check to the bugs that break it today; the legend for bug1, bug1b and bug2 is in bundles.json.",
 "bugs": {
   "bug3": {"fixed_in": "Phase 4", "strict": true,
-           "what": "Postgres arrays are read as text: co-taught names come out as A\",\"B, and the days field repeats itself ({Mon,Wed}, Mon, Wed)."},
-  "ties": {"fixed_in": "Phase 1", "strict": false,
-           "what": "Score ties go to whichever scoring thread reaches the top-10 heap first, so two identical searches can return a different order. Non-strict: two runs are sometimes identical by chance."}
+           "what": "Postgres arrays are read as text: co-taught names come out as A\",\"B, and the days field repeats itself ({Mon,Wed}, Mon, Wed)."}
 },
 "searches": [
   {"name": "impossible-core-103", "spots": ["CORE 103", "AME 308"], "exclude_full": true,
    "why": "AME 308 rules out CORE 103's Mon/Wed sections, which leaves 4 schedules today. Each pairs lecture 63513 with combined section 63521, both Tue/Thu 2:00-3:20 pm.",
-   "known": {"clash_free": ["bug1"], "golden_options": ["bug1"], "clean_days": ["bug3"], "repeatable": ["ties"]}},
+   "known": {"clash_free": ["bug1"], "golden_options": ["bug1"], "clean_days": ["bug3"]}},
   {"name": "co-taught-names", "spots": ["BUAD 311", "ACCT 371"], "exclude_full": false,
    "why": "7 schedules today, 4 of them with BUAD 311's co-taught lectures, whose names come out garbled.",
-   "known": {"clean_names": ["bug3"], "clean_days": ["bug3"], "repeatable": ["ties"]}},
+   "known": {"clean_names": ["bug3"], "clean_days": ["bug3"]}},
   {"name": "cross-group-csci-457", "spots": ["COLT 102", "CSCI 457"], "exclude_full": true,
    "why": "6 schedules today; three pair CSCI 457's D lecture 30595 with the on-campus group's discussion or quiz.",
-   "known": {"golden_options": ["bug2"], "clean_days": ["bug3"], "repeatable": ["ties"]}},
+   "known": {"golden_options": ["bug2"], "clean_days": ["bug3"]}},
   {"name": "lab-overlaps-lecture", "spots": ["CHEM 105A", "CSCI 170"], "exclude_full": true,
    "why": "6 schedules today; 4 put Moon's lecture 17219 (MWF 1:00-1:50 pm) with lab 17241 (Fri 1:00-3:50 pm).",
-   "known": {"clash_free": ["bug1b"], "golden_options": ["bug1b"], "clean_days": ["bug3"], "repeatable": ["ties"]}},
+   "known": {"clash_free": ["bug1b"], "golden_options": ["bug1b"], "clean_days": ["bug3"]}},
   {"name": "healthy-courses", "spots": ["TAC 115", "CSCI 170", "COLT 102"], "exclude_full": false,
    "why": "96 schedules, top 10 returned. These courses pair correctly today, so every option is valid however ties fall.",
-   "known": {"clean_days": ["bug3"], "repeatable": ["ties"]}}
+   "known": {"clean_days": ["bug3"]}}
 ]}

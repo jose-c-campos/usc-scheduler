@@ -12,6 +12,31 @@ T clamp(const T& value, const T& low, const T& high) {
     return value < low ? low : (value > high ? high : value);
 }
 
+/* ───────────────────────── ranking ────────────────────── */
+namespace {
+// Compares two schedules by their class codes and section numbers, in order: <0, 0 or >0.
+int compare_by_sections(const Schedule& a, const Schedule& b) {
+    const size_t items = std::min(a.size(), b.size());
+    for (size_t i = 0; i < items; ++i) {
+        if (int c = a[i].class_code.compare(b[i].class_code)) return c;
+        const auto& sa = a[i].sections;
+        const auto& sb = b[i].sections;
+        const size_t n = std::min(sa.size(), sb.size());
+        for (size_t j = 0; j < n; ++j) {
+            if (int c = sa[j].get_section_number().compare(sb[j].get_section_number())) return c;
+        }
+        if (sa.size() != sb.size()) return sa.size() < sb.size() ? -1 : 1;
+    }
+    if (a.size() != b.size()) return a.size() < b.size() ? -1 : 1;
+    return 0;
+}
+}  // namespace
+
+bool ranks_above(double score_a, const Schedule& a, double score_b, const Schedule& b) {
+    if (score_a != score_b) return score_a > score_b;
+    return compare_by_sections(a, b) < 0;
+}
+
 /* ───────────────────────── ctor ───────────────────────── */
 ScheduleEvaluator::ScheduleEvaluator(std::shared_ptr<DatabaseConnection> db)
 : db(std::move(db)) {}
@@ -334,11 +359,11 @@ std::vector<Schedule> ScheduleEvaluator::diversify_schedules(
         return fallback;
     }
     
-    // Sort by score
+    // Sort by score, ties by section numbers (ranks_above), so the order is repeatable
     std::vector<std::pair<Schedule, double>> sorted_schedules = complete_schedules;
-    std::sort(sorted_schedules.begin(), sorted_schedules.end(), 
+    std::sort(sorted_schedules.begin(), sorted_schedules.end(),
         [](const auto& a, const auto& b) {
-            return a.second > b.second; // Highest score first
+            return ranks_above(a.second, a.first, b.second, b.first); // Highest score first
         });
     
     // DEBUG: Print top schedule scores
