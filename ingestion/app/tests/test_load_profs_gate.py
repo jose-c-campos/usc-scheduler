@@ -8,20 +8,18 @@ Two parts:
   CI sets it (python-tests' Postgres service); locally they're skipped without it.
 """
 import json
-import os
 import shlex
 import sys
-import uuid
 from collections import Counter
 from pathlib import Path
 
 import pytest
 
+from app.tests.pgtest import apply_003, sql
 from database import load_profs, rmp_match
 from database.rmp_match import MAIN_SCHOOL_ID, SUB_SCHOOL_IDS
 
 FAKE_CLI = Path(__file__).parent / "fixtures" / "fake_rmp_cli.py"
-MIGRATIONS = Path(__file__).resolve().parents[3] / "server" / "database" / "migrations"
 LAW = "U2Nob29sLTEzMTAz"
 OTHER = "U2Nob29sLTk5OTk="
 
@@ -221,51 +219,6 @@ def test_the_breaker_stops_the_run(run, monkeypatch):
 
 
 # ─── the writes (a real Postgres) ────────────────────────────────────────────
-
-@pytest.fixture
-def pg(monkeypatch):
-    """A fresh database with migrations 002 + 003, and USC_DB_* pointing the loader at it."""
-    dsn = os.environ.get("TEST_POSTGRES_DSN")
-    if not dsn:
-        if os.environ.get("CI"):
-            pytest.fail("TEST_POSTGRES_DSN is not set in CI: the gate's database tests would silently not run")
-        pytest.skip("set TEST_POSTGRES_DSN to run the gate's database tests")
-    import psycopg2
-    from psycopg2.extensions import parse_dsn
-    params = parse_dsn(dsn)
-    admin = psycopg2.connect(dsn)
-    admin.autocommit = True
-    name = f"rmp_gate_test_{uuid.uuid4().hex[:10]}"
-    admin.cursor().execute(f"CREATE DATABASE {name}")
-    conn = psycopg2.connect(**{**params, "dbname": name})
-    with conn.cursor() as cur:
-        cur.execute((MIGRATIONS / "002_scheduling_schema.sql").read_text())
-    conn.commit()
-    for var, key in (("USC_DB_HOST", "host"), ("USC_DB_PORT", "port"), ("USC_DB_USER", "user"),
-                     ("USC_DB_PASSWORD", "password")):
-        monkeypatch.setenv(var, str(params.get(key) or {"host": "localhost", "port": "5432"}.get(key, "")))
-    monkeypatch.setenv("USC_DB_NAME", name)
-    try:
-        yield conn
-    finally:
-        conn.close()
-        admin.cursor().execute(f"DROP DATABASE IF EXISTS {name}")
-        admin.close()
-
-
-def apply_003(conn):
-    with conn.cursor() as cur:
-        cur.execute((MIGRATIONS / "003_rmp_match.sql").read_text())
-    conn.commit()
-
-
-def sql(conn, query, params=()):
-    with conn.cursor() as cur:
-        cur.execute(query, params)
-        rows = cur.fetchall() if cur.description else None
-    conn.commit()
-    return rows
-
 
 # Who teaches what: Albertson teaches PHIL 317 now and taught CORE 102 only in Fall 2025 (an older term).
 TEACHING = [("PHIL 317", "20271", "David Albertson"), ("CORE 102", "20253", "David Albertson"),

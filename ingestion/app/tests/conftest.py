@@ -34,6 +34,13 @@ def db_connects(monkeypatch):
     return calls
 
 
+# ─── a throwaway Postgres (the RMP fix's database tests; see pgtest.py) ──────
+@pytest.fixture
+def pg(monkeypatch):
+    from app.tests.pgtest import fresh_database
+    yield from fresh_database(monkeypatch)
+
+
 # ─── fast in-memory engine ────────────────────────────────────
 _engine = create_engine(
     "sqlite:///:memory:",
