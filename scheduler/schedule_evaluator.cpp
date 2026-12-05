@@ -5,6 +5,8 @@
 #include <iostream>
 #include <numeric>
 #include <cmath>
+#include <mutex>
+#include <sstream>
 
 // Helper function for clamping values since std::clamp is C++17
 template<typename T>
@@ -251,38 +253,45 @@ double ScheduleEvaluator::evaluate_schedule_with_cache(
     // Apply a massive base boost to all raw scores to prevent very low scores
     // The +40 baseline ensures even zero-scored schedules get a respectable score
     double boosted_raw = raw + 40.0;
-    
-    // DEBUG: Print raw score components
-    std::cout << "Schedule evaluation - Raw score: " << raw 
-              << " | Boosted: " << boosted_raw << std::endl;
 
     // Maximum-generosity normalization curve - essentially a very flat curve
     // that keeps all scores between 6.0 and 10.0
     double normalized = 0;
+    const char* bracket = "";
     if (boosted_raw >= 60) {  // High scores: 60+ → 8.5-10.0
         normalized = 8.5 + (boosted_raw - 60) * 1.5 / 40.0;
-        std::cout << "Score bracket: High (60+) → " << normalized << std::endl;
+        bracket = "High (60+)";
     } else if (boosted_raw >= 45) {  // Good scores: 45-60 → 7.5-8.5
         normalized = 7.5 + (boosted_raw - 45) * 1.0 / 15.0;
-        std::cout << "Score bracket: Good (45-60) → " << normalized << std::endl;
+        bracket = "Good (45-60)";
     } else {  // All other scores: 0-45 → 6.0-7.5
         normalized = 6.0 + (boosted_raw / 45.0) * 1.5;
-        std::cout << "Score bracket: Baseline (0-45) → " << normalized << std::endl;
+        bracket = "Baseline (0-45)";
     }
-    
+
     // Ensure we stay in the 0-10 range
     normalized = clamp(normalized, 0.0, 10.0);
 
-    // DEBUGGING: Always print score details for low scores
-    if (verbose || normalized < 6.0){
-        print_score_breakdown(parts,sched);
-        std::cout << "TOTAL (0‑100 raw): " << raw << '\n';
-        std::cout << "RAW BREAKDOWN: professor=" << parts["professor"] 
-                  << ", days=" << parts["days"] 
-                  << ", times=" << parts["times"] 
-                  << ", misc=" << parts["misc"] << '\n';
-        std::cout << "NORMALIZED (0-10): " << normalized << '\n';
-        std::cout << "-------------------------------------" << '\n';
+    // Per-schedule detail only with --verbose. It used to print 2 lines for every schedule
+    // scored, and the API streams each line to the student's browser (about 594,600 lines
+    // for BISC 220 + CHEM 105A + WRIT 150). Written as one block, so threads don't
+    // interleave.
+    if (verbose) {
+        std::ostringstream out;
+        out << "Schedule evaluation - Raw score: " << raw
+            << " | Boosted: " << boosted_raw << '\n'
+            << "Score bracket: " << bracket << " → " << normalized << '\n';
+        print_score_breakdown(parts, sched, out);
+        out << "TOTAL (0‑100 raw): " << raw << '\n'
+            << "RAW BREAKDOWN: professor=" << parts["professor"]
+            << ", days=" << parts["days"]
+            << ", times=" << parts["times"]
+            << ", misc=" << parts["misc"] << '\n'
+            << "NORMALIZED (0-10): " << normalized << '\n'
+            << "-------------------------------------" << '\n';
+        static std::mutex print_mutex;
+        std::lock_guard<std::mutex> lock(print_mutex);
+        std::cout << out.str() << std::flush;
     }
     
     return normalized; // Return normalized score instead of raw
@@ -522,13 +531,14 @@ std::vector<Schedule> ScheduleEvaluator::diversify_schedules(
 
 void ScheduleEvaluator::print_score_breakdown(
         const std::map<std::string,double>& parts,
-        const Schedule& sched) const {
-    std::cout << "\n── Score breakdown ──\n";
+        const Schedule& sched,
+        std::ostream& out) const {
+    out << "\n── Score breakdown ──\n";
     for (auto& [k,v] : parts)
-        std::cout << std::setw(12) << k << ": " << std::fixed
-                  << std::setprecision(2) << v << '\n';
+        out << std::setw(12) << k << ": " << std::fixed
+            << std::setprecision(2) << v << '\n';
     auto [st,et] = get_schedule_time_range(sched);
-    std::cout << "time span  : " << (st<0?"n/a":std::to_string(st))
-              << " - "           << (et<0?"n/a":std::to_string(et))
-              << "\n───────────────\n";
+    out << "time span  : " << (st<0?"n/a":std::to_string(st))
+        << " - "           << (et<0?"n/a":std::to_string(et))
+        << "\n───────────────\n";
 }

@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <iostream>
 
 // The professor part of a schedule's score, 0 to 40, from the ratings looked up for its
 // sections' instructors (one entry per section that has an instructor). Pure: no database.
@@ -59,7 +60,8 @@ public:
     std::set<std::string> get_schedule_days_used(const Schedule& sched) const;
     std::pair<double,double> get_schedule_time_range(const Schedule& sched) const;
     void print_score_breakdown(const std::map<std::string,double>& parts,
-                               const Schedule& sched) const;
+                               const Schedule& sched,
+                               std::ostream& out = std::cout) const;
 
 private:
     std::shared_ptr<DatabaseConnection> db;

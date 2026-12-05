@@ -43,8 +43,8 @@ std::vector<std::pair<Schedule, double>> TopSchedules::take_best_first() {
     return best_first;
 }
 
-Scheduler::Scheduler(std::shared_ptr<DatabaseConnection> db, bool silent_mode)
-    : db_(db), silent_mode_(silent_mode), generator(db), evaluator(db) {
+Scheduler::Scheduler(std::shared_ptr<DatabaseConnection> db, bool silent_mode, bool verbose)
+    : db_(db), silent_mode_(silent_mode), verbose_(verbose), generator(db), evaluator(db) {
 }
 
 std::vector<std::pair<Schedule, double>> Scheduler::build_schedule(
@@ -120,7 +120,7 @@ std::vector<std::pair<Schedule, double>> Scheduler::build_schedule(
             
             // Evaluate this schedule using thread-local evaluator and cache
             double score = thread_evaluator.evaluate_schedule_with_cache(
-                schedule, user_prefs, false, local_cache);
+                schedule, user_prefs, verbose_, local_cache);
             
             // Thread-safe update of the shared top schedules
             {

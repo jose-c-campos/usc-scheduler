@@ -45,7 +45,9 @@ private:
 
 class Scheduler {
 public:
-    Scheduler(std::shared_ptr<DatabaseConnection> db, bool silent_mode = false);
+    // verbose: print every schedule's score detail (--verbose). Off for the API: each line
+    // printed reaches the student's browser.
+    Scheduler(std::shared_ptr<DatabaseConnection> db, bool silent_mode = false, bool verbose = false);
     
     // Main entry point - build optimal schedules
     std::vector<std::pair<Schedule, double>> build_schedule(
@@ -65,6 +67,7 @@ public:
 private:
     std::shared_ptr<DatabaseConnection> db_;
     bool silent_mode_; // Add this flag
+    bool verbose_;
     ScheduleGenerator generator;
     ScheduleEvaluator evaluator;
 };

@@ -59,6 +59,7 @@ void parse_args(int argc, char* argv[],
                 UserPreferences& prefs,
                 bool& output_json,
                 bool& dump_bundles,
+                bool& verbose,
                 std::string& db_name,
                 std::string& db_user,
                 std::string& db_password,
@@ -138,6 +139,9 @@ void parse_args(int argc, char* argv[],
         }
         else if (arg == "--dump-bundles") {
             dump_bundles = true;
+        }
+        else if (arg == "--verbose") {
+            verbose = true;  // every schedule's score detail, for debugging by hand
         }
         else if (arg == "--db-name") {
             if (i + 1 < argc && argv[i+1]) db_name = safe_string(argv[++i]);
@@ -380,6 +384,7 @@ void dump_bundles_as_json(const std::vector<std::vector<std::string>>& class_spo
 int main(int argc, char* argv[]) {
     bool output_json = false;
     bool dump_bundles = false;
+    bool verbose = false;
     try {
         std::vector<std::vector<std::string>> class_spots;
         UserPreferences prefs;
@@ -403,7 +408,7 @@ int main(int argc, char* argv[]) {
                 try { db_port = std::stoi(db_port_env); } catch (...) {}
             }
         } catch (...) {}
-        parse_args(argc, argv, class_spots, prefs, output_json, dump_bundles, db_name, db_user, db_password, db_host, db_port, semester);
+        parse_args(argc, argv, class_spots, prefs, output_json, dump_bundles, verbose, db_name, db_user, db_password, db_host, db_port, semester);
         if (class_spots.empty() && !dump_bundles) {
             if (output_json) {
                 // The caller (the API) sent no courses: no schedules. It used to get the demo
@@ -436,7 +441,7 @@ int main(int argc, char* argv[]) {
             dump_bundles_as_json(class_spots, prefs, db, semester);
             return 0;
         }
-        Scheduler scheduler(db, output_json);
+        Scheduler scheduler(db, output_json, verbose);
         auto schedules_with_scores = scheduler.build_schedule(class_spots, prefs, 10, output_json);
         if (output_json) {
             output_schedules_as_json(schedules_with_scores, db);
