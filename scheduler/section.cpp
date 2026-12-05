@@ -3,7 +3,6 @@
 #include "time_utils.h"
 #include <sstream>
 #include <algorithm>
-#include <set>
 
 Section::Section(std::string sectionType, 
                  std::vector<std::string> meeting_days,
@@ -62,44 +61,24 @@ Section::Section(std::string sectionType,
             }
         }
     }
+    day_bits = compute_day_bits(this->meeting_days);
 }
 
-bool Section::conflicts_with(const Section& other) const {
-    // If either section has no meeting times, they don't conflict
-    if (meeting_times.first.empty() || meeting_times.second.empty() ||
-        other.meeting_times.first.empty() || other.meeting_times.second.empty()) {
+// Replaces Section::conflicts_with, which nothing called and which compared day names
+// instead of day bits. Same rule as packages_conflict's inner loop before this was shared.
+bool sections_conflict(const Section& a, const Section& b) {
+    if ((a.get_day_bits() & b.get_day_bits()) == 0) return false;  // no common day
+    const auto& [a_start, a_end] = a.get_meeting_times();
+    const auto& [b_start, b_end] = b.get_meeting_times();
+    if (a_start.empty() || a_end.empty() || b_start.empty() || b_end.empty() ||
+        a_start == "TBA" || b_start == "TBA") {
         return false;
     }
-    
-    // Check if they share any days
-    std::set<std::string> my_days(meeting_days.begin(), meeting_days.end());
-    std::set<std::string> other_days(other.meeting_days.begin(), other.meeting_days.end());
-    
-    bool have_common_days = false;
-    for (const auto& day : my_days) {
-        if (other_days.find(day) != other_days.end()) {
-            have_common_days = true;
-            break;
-        }
-    }
-    
-    if (!have_common_days) {
-        return false;
-    }
-    
-    // Use TimeUtils for time conversion
-    double start1 = TimeUtils::get_hour_from_time_string(meeting_times.first);
-    double end1 = TimeUtils::get_hour_from_time_string(meeting_times.second);
-    double start2 = TimeUtils::get_hour_from_time_string(other.meeting_times.first);
-    double end2 = TimeUtils::get_hour_from_time_string(other.meeting_times.second);
-    
-    // Check for invalid time formats
-    if (start1 < 0 || end1 < 0 || start2 < 0 || end2 < 0) {
-        return false;
-    }
-    
-    // Compare times (no conflict if one ends before the other starts)
-    return !(end1 <= start2 || end2 <= start1);
+    return TimeUtils::times_overlap(a_start, a_end, b_start, b_end);
+}
+
+bool Section::is_full() const {
+    return num_registered >= num_seats;
 }
 
 std::string Section::to_string() const {
@@ -172,11 +151,13 @@ std::string Section::get_section_number() const {
     return section_number;
 }
 
-// Assuming you have a day bits implementation
 uint8_t Section::get_day_bits() const {
-    // This is a placeholder - make sure your actual implementation is here
+    return day_bits;
+}
+
+uint8_t Section::compute_day_bits(const std::vector<std::string>& days) {
     uint8_t bits = 0;
-    for (const auto& day : meeting_days) {
+    for (const auto& day : days) {
         // Monday
         if (day == "Mon"      || day == " Mon"     || day == "Mon "   ||
             day == "Monday"   || day == " Monday"  || day == "Monday ")

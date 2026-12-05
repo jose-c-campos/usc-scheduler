@@ -9,6 +9,15 @@
 #include <memory>
 #include <set>
 
+// The professor part of a schedule's score, 0 to 40, from the ratings looked up for its
+// sections' instructors (one entry per section that has an instructor). Pure: no database.
+// - An entry with neither an overall nor a course-specific quality is unrated and left out.
+// - The rest are averaged part by part: overall quality; course quality (the overall one
+//   when there's none); would-take-again, 0-100% scaled to 0-5; and difficulty, inverted as
+//   5 minus it. The four averages are summed (0-20), then doubled.
+// - No rated entry: 0.
+double professor_points(const std::vector<DatabaseConnection::ProfessorRating>& ratings);
+
 class ScheduleEvaluator {
 public:
     explicit ScheduleEvaluator(std::shared_ptr<DatabaseConnection> db);

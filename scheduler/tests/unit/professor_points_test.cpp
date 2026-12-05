@@ -1,0 +1,67 @@
+// Unit tests for professor_points (schedule_evaluator.h): the professor part of a
+// schedule's score, from the ratings looked up for its instructors. No database.
+//
+// These pin today's scoring. Phase 4 (co-taught names) and Phase 5 (missing ratings)
+// change what goes in; the user's rule stays: an unrated professor never gets a number,
+// and a schedule with nobody rated gets no professor points.
+#include <gtest/gtest.h>
+
+#include <vector>
+
+#include "schedule_evaluator.h"
+
+namespace {
+
+using Rating = DatabaseConnection::ProfessorRating;
+
+Rating rated(double quality, double difficulty, double would_take_again,
+             double course_quality = 0, double course_difficulty = 0) {
+    Rating r;
+    r.quality = quality;
+    r.difficulty = difficulty;
+    r.would_take_again = would_take_again;
+    r.course_specific_quality = course_quality;
+    r.course_specific_difficulty = course_difficulty;
+    return r;
+}
+
+const Rating kUnrated{};  // what a lookup that finds nobody returns: all zeros
+
+TEST(ProfessorPoints, NobodyRatedScoresZero) {
+    EXPECT_EQ(professor_points({}), 0.0);
+    EXPECT_EQ(professor_points({kUnrated}), 0.0);
+    EXPECT_EQ(professor_points({kUnrated, kUnrated}), 0.0);
+}
+
+TEST(ProfessorPoints, OneRatedProfessor) {
+    // overall 4.0 + course 4.5 + would-take-again 80% (4.0 of 5) + (5 - difficulty 3.0)
+    // = 14.5 of 20, doubled.
+    EXPECT_DOUBLE_EQ(professor_points({rated(4.0, 3.0, 80.0, 4.5)}), 29.0);
+}
+
+TEST(ProfessorPoints, CourseQualityFallsBackToOverall) {
+    // No course-specific quality: the overall 4.0 counts twice. 4 + 4 + 4 + 2 = 14.
+    EXPECT_DOUBLE_EQ(professor_points({rated(4.0, 3.0, 80.0)}), 28.0);
+}
+
+TEST(ProfessorPoints, UnratedProfessorsAreLeftOutOfTheAverage) {
+    const Rating a = rated(4.0, 3.0, 80.0, 4.5);
+    EXPECT_DOUBLE_EQ(professor_points({a, kUnrated}), professor_points({a}));
+    EXPECT_DOUBLE_EQ(professor_points({kUnrated, a, kUnrated}), professor_points({a}));
+}
+
+TEST(ProfessorPoints, RatedProfessorsAreAveragedPartByPart) {
+    // overall (2 + 4) / 2 = 3; course 3; would-take-again (40% + 100%) / 2 = 70% = 3.5;
+    // 5 - difficulty (4 + 2) / 2 = 2. Sum 11.5, doubled.
+    EXPECT_DOUBLE_EQ(professor_points({rated(2.0, 4.0, 40.0), rated(4.0, 2.0, 100.0)}), 23.0);
+}
+
+TEST(ProfessorPoints, StaysWithinZeroToForty) {
+    EXPECT_DOUBLE_EQ(professor_points({rated(5.0, 0.0, 100.0, 5.0)}), 40.0);
+    EXPECT_DOUBLE_EQ(professor_points({rated(5.0, 9.0, 100.0, 5.0)}), 30.0);  // difficulty clamped to 5
+    const double low = professor_points({rated(0.1, 5.0, 0.0, 0.1)});
+    EXPECT_GT(low, 0.0);
+    EXPECT_LT(low, 1.0);
+}
+
+}  // namespace

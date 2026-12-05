@@ -20,8 +20,11 @@ public:
     DatabaseConnection& operator=(const DatabaseConnection&) = delete;
     
     // Core database functionality
+    // Every section of one course this semester, in the database's order.
+    std::vector<Section> query_sections_from_db(const std::string& class_code);
+    // The same sections, grouped by exact type (alphabetically).
     std::vector<std::vector<Section>> find_sections_for_class(const std::string& class_code);
-    
+
     // Professor ratings
     struct ProfessorRating {
         double quality = 0.0;
@@ -64,7 +67,6 @@ private:
     int port_;
     
     // Helper methods
-    std::vector<Section> query_sections_from_db(const std::string& class_code);
     bool execute_query(const std::string& query, const std::vector<std::string>& params = {});
     
     // Error handling

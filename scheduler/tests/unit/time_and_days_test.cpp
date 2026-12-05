@@ -49,4 +49,27 @@ TEST(Section, DayBitsFromPostgresArrayText) {
     EXPECT_EQ(make_section({"{Mon,Wed,Fri}"}, "9:00 am", "9:50 am").get_day_bits(), 0x01 | 0x04 | 0x10);
 }
 
+// sections_conflict: the one clash rule, between courses and (Phase 2) inside an option.
+TEST(SectionsConflict, SameDayAndOverlappingTimesClash) {
+    // BISC 220: lecture 13028 Tue/Thu 2:00-3:20 pm, lab 13158 Tue 2:00-4:50 pm.
+    const Section lecture = make_section({"{Tue,Thu}"}, "2:00 pm", "3:20 pm");
+    const Section lab = make_section({"{Tue}"}, "2:00 pm", "4:50 pm");
+    EXPECT_TRUE(sections_conflict(lecture, lab));
+    EXPECT_TRUE(sections_conflict(lab, lecture));
+}
+
+TEST(SectionsConflict, DifferentDaysOrBackToBackDontClash) {
+    const Section mwf = make_section({"{Mon,Wed,Fri}"}, "1:00 pm", "1:50 pm");
+    EXPECT_FALSE(sections_conflict(mwf, make_section({"{Tue,Thu}"}, "1:00 pm", "1:50 pm")));
+    EXPECT_FALSE(sections_conflict(mwf, make_section({"{Wed}"}, "1:50 pm", "3:50 pm")));
+    EXPECT_TRUE(sections_conflict(mwf, make_section({"{Wed}"}, "1:00 pm", "3:50 pm")));  // CHEM 105A 17219 + 17232
+}
+
+TEST(SectionsConflict, TbaNeverClashes) {
+    const Section lecture = make_section({"{Mon}"}, "10:00 am", "10:50 am");
+    EXPECT_FALSE(sections_conflict(lecture, make_section({"{Mon}"}, "", "")));
+    EXPECT_FALSE(sections_conflict(lecture, make_section({"{Mon}"}, "TBA", "TBA")));
+    EXPECT_FALSE(sections_conflict(lecture, make_section({}, "10:00 am", "10:50 am")));  // no days
+}
+
 }  // namespace

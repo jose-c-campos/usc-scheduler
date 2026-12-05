@@ -16,11 +16,6 @@
    "fixed_in": "Phase 3",
    "strict": true,
    "what": "Partners are paired through one scraped parent lecture instead of USC's link letters (bundle_key)."
-  },
-  "ub-empty-group": {
-   "fixed_in": "Phase 1",
-   "strict": false,
-   "what": "A debug line reads the first section of a type that exclude-full emptied (schedule_generator.cpp:138-141). Sanitized builds stop there; plain builds read freed memory and carry on, so the entry may pass with a plain build."
   }
  },
 "sections_in_fixture": {"ACCT 371": 3, "AME 308": 5, "BISC 220": 45, "BUAD 307": 24, "BUAD 311": 9, "CE 108": 3, "CHEM 105A": 30, "CHEM 115B": 6, "COLT 102": 5, "CORE 103": 10, "CSCI 170": 7, "CSCI 457": 7, "EE 510": 4, "MATH 511A": 4, "PHYS 135A": 15, "TAC 115": 10},
@@ -43,7 +38,7 @@
      ["28736", "28936"],
      ["28737", "28936"]
    ]},
-  {"course": "BISC 220", "exclude_full": true, "known_bug": ["ub-empty-group"], "why": "Every lab is full, so there is no option.",
+  {"course": "BISC 220", "exclude_full": true, "why": "Every lab is full, so there is no option.",
    "expected": []},
   {"course": "BISC 220", "exclude_full": false, "known_bug": ["bug1b"], "why": "Every section has letter W (shared): each of the 4 lectures with the quiz and any of the 40 labs, minus the 12 labs that overlap their lecture (e.g. 13028 Tue/Thu 2:00-3:20 pm with 13158 Tue 2:00-4:50 pm): 160 - 12 = 148.",
    "expected": [
@@ -196,7 +191,7 @@
      ["13028", "13120", "13178"],
      ["13028", "13120", "13179"]
    ]},
-  {"course": "BUAD 307", "exclude_full": true, "known_bug": ["bug1", "ub-empty-group"], "why": "Open: 14800 (J) with 14804; 14836 (M) with 14842, 14844 or 14846. 14812 and 14824 are full, and so are Chen's two Lecture/Discussion sections. Today: no option at all.",
+  {"course": "BUAD 307", "exclude_full": true, "known_bug": ["bug1"], "why": "Open: 14800 (J) with 14804; 14836 (M) with 14842, 14844 or 14846. 14812 and 14824 are full, and so are Chen's two Lecture/Discussion sections. Today: no option at all.",
    "expected": [
      ["14800", "14804"],
      ["14836", "14842"],
@@ -412,7 +407,7 @@
      ["41059", "41082"],
      ["41084", "41085"]
    ]},
-  {"course": "PHYS 135A", "exclude_full": true, "known_bug": ["ub-empty-group"], "why": "The only discussion, 50341, is full (235/235), so there is no option.",
+  {"course": "PHYS 135A", "exclude_full": true, "why": "The only discussion, 50341, is full (235/235), so there is no option.",
    "expected": []},
   {"course": "PHYS 135A", "exclude_full": false, "known_bug": ["bug1b", "bug2"], "why": "Every lecture takes the only discussion, 50341 (235 = 93 + 60 + 82); the no-letter 50342 and 50343 by fallback. 50340 (A) takes the no-letter labs by fallback. Each lecture with each lab it doesn't overlap: 9 + 7 + 10 = 26. Today only 50340 is offered, overlaps included.",
    "expected": [

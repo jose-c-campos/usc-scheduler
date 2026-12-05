@@ -76,26 +76,32 @@ double ScheduleEvaluator::professor_bundle(
         return r;
     };
 
-    double sum_overall=0, sum_course=0, sum_wta=0, sum_diff=0;
-    int cnt = 0;
-
+    std::vector<DatabaseConnection::ProfessorRating> ratings;
     for (const auto& it : sched)
         for (const auto& s : it.sections) {
             std::string prof = s.get_instructor();
             if (prof.empty() || prof=="{}" || prof=="TBA") continue;
             prof.erase(std::remove_if(prof.begin(),prof.end(),
                                       [](char c){return c=='{'||c=='}'||c=='\"';}),prof.end());
-
-            auto r = pull_rating(prof,it.class_code);
-            if (r.quality<=0 && r.course_specific_quality<=0) continue;
-
-            sum_overall += r.quality;
-            sum_course  += (r.course_specific_quality>0 ? r.course_specific_quality
-                                                        : r.quality);   // fallback
-            sum_wta     += r.would_take_again/20.0;       // 0‑5
-            sum_diff    += r.difficulty;
-            ++cnt;
+            ratings.push_back(pull_rating(prof,it.class_code));
         }
+    return professor_points(ratings);
+}
+
+double professor_points(const std::vector<DatabaseConnection::ProfessorRating>& ratings) {
+    double sum_overall=0, sum_course=0, sum_wta=0, sum_diff=0;
+    int cnt = 0;
+
+    for (const auto& r : ratings) {
+        if (r.quality<=0 && r.course_specific_quality<=0) continue;   // unrated
+
+        sum_overall += r.quality;
+        sum_course  += (r.course_specific_quality>0 ? r.course_specific_quality
+                                                    : r.quality);   // fallback
+        sum_wta     += r.would_take_again/20.0;       // 0‑5
+        sum_diff    += r.difficulty;
+        ++cnt;
+    }
 
     if (cnt==0) return 0;
 
