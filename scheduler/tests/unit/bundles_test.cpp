@@ -2,8 +2,9 @@
 // No database.
 //
 // Phase 2 of the engine job (2026-12-04): plain and combined lectures are alternative
-// formats, each with its own needs (bug 1). Partners still pair through the scraper's
-// parent link; Phase 3 replaces that with link letters, and the parent tests with it.
+// formats, each with its own needs (bug 1), and an option's own sections never overlap
+// (bug 1b). Partners still pair through the scraper's parent link; Phase 3 replaces that
+// with link letters, and the parent tests with it.
 #include <gtest/gtest.h>
 
 #include <set>
@@ -28,6 +29,13 @@ Section make(std::string type, std::string number, std::string parent = "",
 
 Section full(std::string type, std::string number, std::string parent = "") {
     return make(std::move(type), std::move(number), std::move(parent), 10, 10);
+}
+
+// A section that meets: days as the database gives them, e.g. "{Mon,Wed,Fri}".
+Section timed(std::string type, std::string number, std::string days, std::string start,
+              std::string end, std::string parent = "") {
+    return make(std::move(type), std::move(number), std::move(parent), 0, 10,
+                {std::move(days)}, std::move(start), std::move(end));
 }
 
 // Each option as its section numbers, in the order build_bundles gives them.
@@ -236,6 +244,79 @@ TEST(DescribeBundles, OneLinePerCourse) {
 
     EXPECT_EQ(describe_bundles("BUAD 307", BundleReport{20, 6, 0, {}}),
               "[Bundles] BUAD 307: 20 options from 6 lectures");
+    EXPECT_EQ(describe_bundles("CHEM 105A", BundleReport{46, 2, 0, {}, 6}),
+              "[Bundles] CHEM 105A: 46 options from 2 lectures; 6 clashing combinations dropped");
+    EXPECT_EQ(describe_bundles("AME 441B", BundleReport{0, 1, 0, {{"28817", "every combination clashes"}}, 1}),
+              "[Bundles] AME 441B: 0 options from 1 lecture; "
+              "no option for 28817 (every combination clashes); 1 clashing combination dropped");
+}
+
+/* ── bug 1b: an option's own sections never overlap ────────────────────────────────── */
+
+// CHEM 105A: Moon's lecture meets MWF 1:00-1:50 pm. Labs 17232 (Wed) and 17241 (Fri) start
+// at 1:00 pm and run three hours, so a student can't take either with it.
+TEST(BuildBundles, ALabOverlappingItsLectureIsDropped) {
+    const std::vector<Section> course = {
+        timed("Lecture", "17219", "{Mon,Wed,Fri}", "1:00 pm", "1:50 pm"),
+        make("Quiz", "17221"),
+        timed("Lab", "17230", "{Tue}", "1:00 pm", "3:50 pm"),
+        timed("Lab", "17232", "{Wed}", "1:00 pm", "3:50 pm"),
+        timed("Lab", "17241", "{Fri}", "1:00 pm", "3:50 pm")};
+    BundleReport report;
+    EXPECT_EQ(numbers(build_bundles(course, false, &report)),
+              (Options{{"17219", "17230", "17221"}}));
+    EXPECT_EQ(report.clashing, 2u);
+    EXPECT_TRUE(report.no_option.empty());
+}
+
+TEST(BuildBundles, ATbaTimeNeverClashes) {
+    const std::vector<Section> course = {
+        timed("Lecture", "63513", "{Tue,Thu}", "2:00 pm", "3:20 pm"),
+        make("Lab", "63524"),                                   // no days, no times
+        timed("Lab", "63525", "{Tue}", "TBA", "TBA"),           // a day, but no time
+        timed("Lab", "63526", "{Tue}", "", "")};
+    EXPECT_EQ(numbers(build_bundles(course, false)),
+              (Options{{"63513", "63524"}, {"63513", "63525"}, {"63513", "63526"}}));
+}
+
+// CHEM 322B: discussion 17434 (Tue 12:00-12:50 pm) overlaps lab 17440 (Tue 9:30 am-
+// 12:20 pm). Neither overlaps the lecture; they still can't be in one option.
+TEST(BuildBundles, TwoPartnersThatOverlapEachOtherAreDropped) {
+    const std::vector<Section> course = {
+        timed("Lecture", "17430", "{Mon,Wed,Fri}", "10:00 am", "10:50 am"),
+        timed("Discussion", "17434", "{Tue}", "12:00 pm", "12:50 pm"),
+        timed("Discussion", "17436", "{Tue}", "1:00 pm", "1:50 pm"),
+        timed("Lab", "17440", "{Tue}", "9:30 am", "12:20 pm"),
+        timed("Lab", "17443", "{Thu}", "9:30 am", "12:20 pm"),
+        timed("Quiz", "17438", "{Wed}", "3:30 pm", "4:50 pm")};
+    BundleReport report;
+    EXPECT_EQ(numbers(build_bundles(course, false, &report)),
+              (Options{{"17430", "17436", "17440", "17438"},
+                       {"17430", "17434", "17443", "17438"},
+                       {"17430", "17436", "17443", "17438"}}));
+    EXPECT_EQ(report.clashing, 1u);
+}
+
+// AME 441B: its only lab (Mon 10:00 am-12:50 pm) overlaps its only lecture (Mon 12:00-
+// 1:50 pm). The course has no option, by the user's call (2026-12-04): no special case.
+TEST(BuildBundles, EveryCombinationClashingLeavesTheLectureWithNoOption) {
+    const std::vector<Section> course = {
+        timed("Lecture", "28817", "{Mon}", "12:00 pm", "1:50 pm"),
+        timed("Lab", "28818", "{Mon}", "10:00 am", "12:50 pm", "28817")};
+    BundleReport report;
+    EXPECT_TRUE(build_bundles(course, false, &report).empty());
+    EXPECT_EQ(report.no_option, (NoOption{{"28817", "every combination clashes"}}));
+    EXPECT_EQ(report.clashing, 1u);
+}
+
+TEST(BuildBundles, BackToBackSectionsDontClash) {
+    const std::vector<Section> course = {
+        timed("Lecture", "1", "{Mon}", "9:00 am", "9:50 am"),
+        timed("Discussion", "2", "{Mon}", "9:50 am", "10:40 am"),
+        timed("Discussion", "3", "{Mon}", "9:30 am", "10:20 am")};
+    BundleReport report;
+    EXPECT_EQ(numbers(build_bundles(course, false, &report)), (Options{{"1", "2"}}));
+    EXPECT_EQ(report.clashing, 1u);
 }
 
 }  // namespace

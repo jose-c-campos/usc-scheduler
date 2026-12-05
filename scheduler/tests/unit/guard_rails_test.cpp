@@ -45,9 +45,9 @@ TEST(WaitAllThenRethrow, ReturnsWhenEveryTaskSucceeds) {
     EXPECT_EQ(done, 4);
 }
 
+// No meeting time (TBA), so these sections never clash: the tests here are about seats.
 Section with_seats(std::string number, int registered, int seats, std::string type = "Lecture") {
-    return Section(std::move(type), {"{Mon}"}, {"9:00 am", "9:50 am"}, "", registered, seats,
-                   "", std::move(number));
+    return Section(std::move(type), {}, {"", ""}, "", registered, seats, "", std::move(number));
 }
 
 TEST(Section, FullWhenEveryKnownSeatIsTaken) {

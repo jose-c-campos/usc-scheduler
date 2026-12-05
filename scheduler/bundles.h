@@ -40,12 +40,14 @@ struct BundleReport {
     size_t anchors = 0;       // sections of a format type (lectures), full ones included
     size_t full_anchors = 0;  // anchors hidden because they're full (exclude-full)
     // Anchors left with no option, each with why: "no Discussion" when no section of a
-    // needed type pairs with it.
+    // needed type pairs with it, or "every combination clashes".
     std::vector<std::pair<std::string, std::string>> no_option;
+    size_t clashing = 0;      // combinations dropped because two of their sections overlap
 };
 
 // The course's log line, e.g.
 // "[Bundles] AME 308: 1 option from 3 lectures (1 full); no option for 28737 (no Discussion)"
+// "[Bundles] CHEM 105A: 46 options from 2 lectures; 6 clashing combinations dropped"
 std::string describe_bundles(const std::string& course, const BundleReport& report);
 
 // Every option of one course, from all of its sections. Each option lists its anchor
@@ -57,6 +59,9 @@ std::string describe_bundles(const std::string& course, const BundleReport& repo
 // 3. With exclude_full, full anchors and full partners are left out.
 // 4. Each anchor with one partner of each needed type, in every combination. An anchor
 //    left with nothing of a needed type has no option.
+// 5. No clashes inside an option: a combination where two sections meet on a common day
+//    at overlapping times is dropped (sections_conflict, the rule used between courses;
+//    TBA times never clash).
 // Sections are taken in section-number order, so the options come out in the same order
 // whatever order the database returns them in; the first partner type turns fastest.
 //

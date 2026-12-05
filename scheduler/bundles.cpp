@@ -82,6 +82,10 @@ std::string describe_bundles(const std::string& course, const BundleReport& repo
                  << report.no_option[i].second << ")";
         }
     }
+    if (report.clashing > 0) {
+        line << "; " << report.clashing << " clashing combination"
+             << (report.clashing == 1 ? "" : "s") << " dropped";
+    }
     return line.str();
 }
 
@@ -134,22 +138,36 @@ std::vector<std::vector<Section>> build_bundles(const std::vector<Section>& sect
             continue;
         }
 
-        // Every combination: the anchor, then one section of each needed type.
-        // An odometer over the lists, the first type turning fastest.
+        // Every combination: the anchor, then one section of each needed type, unless two
+        // of its sections overlap. An odometer over the lists, the first type turning fastest.
+        const size_t built_before = options.size();
+        std::vector<const Section*> combination(1 + partners.size());
+        combination[0] = anchor;
         std::vector<size_t> idx(partners.size(), 0);
         while (true) {
-            std::vector<Section> option;
-            option.reserve(1 + partners.size());
-            option.push_back(*anchor);
-            for (size_t k = 0; k < partners.size(); ++k) option.push_back(*partners[k][idx[k]]);
-            options.push_back(std::move(option));
+            for (size_t k = 0; k < partners.size(); ++k) combination[k + 1] = partners[k][idx[k]];
+            bool clash = false;
+            for (size_t i = 0; i < combination.size() && !clash; ++i)
+                for (size_t j = i + 1; j < combination.size() && !clash; ++j)
+                    clash = sections_conflict(*combination[i], *combination[j]);
+            if (clash) {
+                ++r.clashing;
+            } else {
+                std::vector<Section> option;
+                option.reserve(combination.size());
+                for (const Section* s : combination) option.push_back(*s);
+                options.push_back(std::move(option));
+            }
 
             size_t k = 0;
             for (; k < idx.size(); ++k) {
                 if (++idx[k] < partners[k].size()) break;
                 idx[k] = 0;
             }
-            if (k == idx.size()) break;  // every combination emitted
+            if (k == idx.size()) break;  // every combination tried
+        }
+        if (options.size() == built_before) {
+            r.no_option.emplace_back(anchor->get_section_number(), "every combination clashes");
         }
     }
     r.options = options.size();

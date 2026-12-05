@@ -2,11 +2,6 @@
 "about": "Expected options (bundles) per course with exclude-full on and off, on the frozen fixture scheduler/tests/fixtures/spring2027.sql. An option is a set of section numbers. Written from USC's pairing rules and enrolment evidence; the user reviews the five named courses (AME 308, BUAD 307, BUAD 311, CHEM 105A, CORE 103) against WebReg. known_bug marks what today's engine gets wrong: the runner reports those as known failures, and fails if one passes (unless its bug is non-strict), so each marker comes off with its fix.",
 "semester": "20271",
 "bugs": {
-  "bug1b": {
-   "fixed_in": "Phase 2",
-   "strict": true,
-   "what": "An option's own sections are never checked against each other, so a lab can overlap its own lecture."
-  },
   "bug2": {
    "fixed_in": "Phase 3",
    "strict": true,
@@ -35,7 +30,7 @@
    ]},
   {"course": "BISC 220", "exclude_full": true, "why": "Every lab is full, so there is no option.",
    "expected": []},
-  {"course": "BISC 220", "exclude_full": false, "known_bug": ["bug1b"], "why": "Every section has letter W (shared): each of the 4 lectures with the quiz and any of the 40 labs, minus the 12 labs that overlap their lecture (e.g. 13028 Tue/Thu 2:00-3:20 pm with 13158 Tue 2:00-4:50 pm): 160 - 12 = 148.",
+  {"course": "BISC 220", "exclude_full": false, "why": "Every section has letter W (shared): each of the 4 lectures with the quiz and any of the 40 labs, minus the 12 labs that overlap their lecture (e.g. 13028 Tue/Thu 2:00-3:20 pm with 13158 Tue 2:00-4:50 pm): 160 - 12 = 148.",
    "expected": [
      ["13011", "13120", "13140"],
      ["13011", "13120", "13141"],
@@ -241,11 +236,11 @@
      ["29604", "29608"],
      ["29606", "29608"]
    ]},
-  {"course": "CHEM 105A", "exclude_full": true, "known_bug": ["bug1b"], "why": "Only lab 17241 (Fri 1:00-3:50 pm) is open. Bertolini 17218 + quiz 17220 (A) + 17241. Moon's 17219 (B, MWF 1:00-1:50 pm) overlaps 17241 on Friday, so it has no option.",
+  {"course": "CHEM 105A", "exclude_full": true, "why": "Only lab 17241 (Fri 1:00-3:50 pm) is open. Bertolini 17218 + quiz 17220 (A) + 17241. Moon's 17219 (B, MWF 1:00-1:50 pm) overlaps 17241 on Friday, so it has no option.",
    "expected": [
      ["17218", "17220", "17241"]
    ]},
-  {"course": "CHEM 105A", "exclude_full": false, "known_bug": ["bug1b"], "why": "Sticky quizzes: 17218 only with 17220 (A), 17219 only with 17221 (B). The 26 no-letter labs are shared, except the 6 that overlap Moon's MWF 1:00-1:50 pm lecture (17232 and 17234 on Wednesday; 17239, 17241, 17253 and 17255 on Friday): 52 - 6 = 46.",
+  {"course": "CHEM 105A", "exclude_full": false, "why": "Sticky quizzes: 17218 only with 17220 (A), 17219 only with 17221 (B). The 26 no-letter labs are shared, except the 6 that overlap Moon's MWF 1:00-1:50 pm lecture (17232 and 17234 on Wednesday; 17239, 17241, 17253 and 17255 on Friday): 52 - 6 = 46.",
    "expected": [
      ["17218", "17220", "17222"],
      ["17218", "17220", "17223"],
@@ -404,7 +399,7 @@
    ]},
   {"course": "PHYS 135A", "exclude_full": true, "why": "The only discussion, 50341, is full (235/235), so there is no option.",
    "expected": []},
-  {"course": "PHYS 135A", "exclude_full": false, "known_bug": ["bug1b", "bug2"], "why": "Every lecture takes the only discussion, 50341 (235 = 93 + 60 + 82); the no-letter 50342 and 50343 by fallback. 50340 (A) takes the no-letter labs by fallback. Each lecture with each lab it doesn't overlap: 9 + 7 + 10 = 26. Today only 50340 is offered, overlaps included.",
+  {"course": "PHYS 135A", "exclude_full": false, "known_bug": ["bug2"], "why": "Every lecture takes the only discussion, 50341 (235 = 93 + 60 + 82); the no-letter 50342 and 50343 by fallback. 50340 (A) takes the no-letter labs by fallback. Each lecture with each lab it doesn't overlap: 9 + 7 + 10 = 26. Today only 50340 is offered (before Phase 2, with the labs that overlap it too).",
    "expected": [
      ["50340", "50341", "50346"],
      ["50340", "50341", "50347"],
