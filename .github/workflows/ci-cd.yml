@@ -40,10 +40,27 @@ jobs:
         run: npm run build
         working-directory: frontend
 
-  # ── Job 2: Python ETL pytest suite (uses in-memory SQLite, no secrets) ──────
+  # ── Job 2: Python ETL pytest suite (in-memory SQLite + a throwaway Postgres) ─
+  # The Postgres is for the ratings loader's database tests (test_load_profs_gate.py):
+  # each test creates its own database from migrations 002 + 003 and drops it. Those
+  # tests fail, rather than skip, when CI is set and TEST_POSTGRES_DSN isn't.
   python-tests:
     name: Python ETL Tests
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: usc_sched_test
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
     steps:
       - uses: actions/checkout@v7
 
@@ -60,6 +77,8 @@ jobs:
       - name: Run pytest
         run: python -m pytest app/tests/ -v
         working-directory: ingestion
+        env:
+          TEST_POSTGRES_DSN: postgresql://ci_user:ci_password@localhost:5432/usc_sched_test
 
   # ── Job 3: C++ compilation via Docker builder stage (tests production path) ─
   cpp-compile:
