@@ -1,13 +1,13 @@
 {
-"about": "Real multi-course --json searches on the fixture, checked the way the API and frontend rely on the output. Each search keeps its total small (10 schedules or fewer today) where a bug must show, so today's failures don't depend on how score ties fall. 'known' maps a check to the bugs that break it today; the legend for bug1, bug1b and bug2 is in bundles.json.",
+"about": "Real multi-course --json searches on the fixture, checked the way the API and frontend rely on the output. Each search keeps its total small (10 schedules or fewer today) where a bug must show, so today's failures don't depend on how score ties fall. 'known' maps a check to the bugs that break it today; the legend for the pairing bugs is in bundles.json.",
 "bugs": {
   "bug3": {"fixed_in": "Phase 4", "strict": true,
            "what": "Postgres arrays are read as text: co-taught names come out as A\",\"B, and the days field repeats itself ({Mon,Wed}, Mon, Wed)."}
 },
 "searches": [
   {"name": "impossible-core-103", "spots": ["CORE 103", "AME 308"], "exclude_full": true,
-   "why": "AME 308 rules out CORE 103's Mon/Wed sections, which leaves 4 schedules today. Each pairs lecture 63513 with combined section 63521, both Tue/Thu 2:00-3:20 pm.",
-   "known": {"clash_free": ["bug1"], "golden_options": ["bug1"], "clean_days": ["bug3"]}},
+   "why": "AME 308 rules out CORE 103's Mon/Wed sections. Before Phase 2 that left 4 schedules, each pairing lecture 63513 with combined section 63521, both Tue/Thu 2:00-3:20 pm. Now each format comes on its own: 6 schedules, none clashing.",
+   "known": {"clean_days": ["bug3"]}},
   {"name": "co-taught-names", "spots": ["BUAD 311", "ACCT 371"], "exclude_full": false,
    "why": "7 schedules today, 4 of them with BUAD 311's co-taught lectures, whose names come out garbled.",
    "known": {"clean_names": ["bug3"], "clean_days": ["bug3"]}},

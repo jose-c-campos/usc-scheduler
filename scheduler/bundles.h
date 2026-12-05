@@ -1,6 +1,6 @@
 // bundles.h
-// One course's options ("bundles"): an anchor section, usually the lecture, plus one
-// section of each other type the course has, such as a discussion, a lab or a quiz.
+// One course's options ("bundles"): one format section, usually a lecture, plus one
+// section of each other type that format needs, such as a discussion, a lab or a quiz.
 //
 // Pure: no database. ScheduleGenerator::prepare_spot_options reads a course's sections
 // and calls build_bundles, and the unit tests call it on hand-made courses
@@ -8,24 +8,59 @@
 #pragma once
 
 #include "section.h"
-#include <iosfwd>
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
 #include <vector>
 
-// Every option of one course, from all of its sections. Each option lists the anchor
-// first, then one partner per other type, in type order.
+// True for a type that is a format of its own, a lecture: plain ("Lecture") or combined
+// with a discussion or a lab ("Lecture/Discussion", "Lecture/Lab"). A course's lecture-like
+// sections are alternatives: an option holds exactly one of them, its anchor.
+bool is_lecture_like(const std::string& type);
+
+// What each format of one course needs: for each type an option can be anchored on, the
+// other types it holds one section of, in alphabetical order. From every type the course
+// has, full sections included, so hiding full sections never changes it.
+// - The anchors are the lecture-like types. Each needs every type that isn't lecture-like,
+//   minus the types its own format contains (its type split on '/'): a Lecture/Discussion
+//   needs no Discussion, but still needs a Lab or a Quiz if the course has them.
+// - A course with no lecture-like type anchors on its first type, alphabetically, which
+//   needs every other type. (No course had one on 2026-12-04.)
+using FormatNeeds = std::map<std::string, std::vector<std::string>>;
+FormatNeeds format_needs(const std::set<std::string>& course_types);
+
+// True when `option` (its anchor first, as build_bundles gives it) is anchored on one of
+// the course's formats and holds exactly one section of each type that format needs.
+bool option_is_complete(const std::vector<Section>& option, const FormatNeeds& needs);
+
+// What build_bundles did with one course, for its one log line.
+struct BundleReport {
+    size_t options = 0;       // options built
+    size_t anchors = 0;       // sections of a format type (lectures), full ones included
+    size_t full_anchors = 0;  // anchors hidden because they're full (exclude-full)
+    // Anchors left with no option, each with why: "no Discussion" when no section of a
+    // needed type pairs with it.
+    std::vector<std::pair<std::string, std::string>> no_option;
+};
+
+// The course's log line, e.g.
+// "[Bundles] AME 308: 1 option from 3 lectures (1 full); no option for 28737 (no Discussion)"
+std::string describe_bundles(const std::string& course, const BundleReport& report);
+
+// Every option of one course, from all of its sections. Each option lists its anchor
+// first, then one partner per needed type, in type order.
+// 1. Anchors: every section of a format type (format_needs). Plain and combined lectures
+//    are alternatives.
+// 2. Partners: for each type the anchor's format needs, the sections of that type that
+//    pair with it: those with no parent, or whose parent is the anchor.
+// 3. With exclude_full, full anchors and full partners are left out.
+// 4. Each anchor with one partner of each needed type, in every combination. An anchor
+//    left with nothing of a needed type has no option.
+// Sections are taken in section-number order, so the options come out in the same order
+// whatever order the database returns them in; the first partner type turns fastest.
 //
-// Today's rules (claude/CPP_FIXES_HANDOFF.md §2.1; Phases 2 and 3 replace them):
-// - Sections are grouped by exact type, alphabetically. Within a type they keep the
-//   order they were given in, and so do the options built from them.
-// - With exclude_full, full sections are dropped first.
-// - The anchor type is the first non-empty type whose name contains "Lecture";
-//   if there is none, the first type.
-// - Each anchor takes one section of every other type. A partner qualifies when it has
-//   no parent, or its parent is the anchor. An anchor left with no partner of some
-//   type is discarded.
-//
-// If `log` is given, it gets one line per anchor and partner type, and one line for
-// each discarded anchor (the lines the engine has always printed).
+// If `report` is given, it's filled in for the course's log line (describe_bundles).
 std::vector<std::vector<Section>> build_bundles(const std::vector<Section>& sections,
                                                 bool exclude_full,
-                                                std::ostream* log = nullptr);
+                                                BundleReport* report = nullptr);

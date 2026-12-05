@@ -2,11 +2,6 @@
 "about": "Expected options (bundles) per course with exclude-full on and off, on the frozen fixture scheduler/tests/fixtures/spring2027.sql. An option is a set of section numbers. Written from USC's pairing rules and enrolment evidence; the user reviews the five named courses (AME 308, BUAD 307, BUAD 311, CHEM 105A, CORE 103) against WebReg. known_bug marks what today's engine gets wrong: the runner reports those as known failures, and fails if one passes (unless its bug is non-strict), so each marker comes off with its fix.",
 "semester": "20271",
 "bugs": {
-  "bug1": {
-   "fixed_in": "Phase 2",
-   "strict": true,
-   "what": "Combined sections (Lecture/Discussion, Lecture/Lab) are treated as an extra required type instead of an alternative format."
-  },
   "bug1b": {
    "fixed_in": "Phase 2",
    "strict": true,
@@ -191,14 +186,14 @@
      ["13028", "13120", "13178"],
      ["13028", "13120", "13179"]
    ]},
-  {"course": "BUAD 307", "exclude_full": true, "known_bug": ["bug1"], "why": "Open: 14800 (J) with 14804; 14836 (M) with 14842, 14844 or 14846. 14812 and 14824 are full, and so are Chen's two Lecture/Discussion sections. Today: no option at all.",
+  {"course": "BUAD 307", "exclude_full": true, "why": "Open: 14800 (J) with 14804; 14836 (M) with 14842, 14844 or 14846. 14812 and 14824 are full, and so are Chen's two Lecture/Discussion sections. Before Phase 2: no option at all.",
    "expected": [
      ["14800", "14804"],
      ["14836", "14842"],
      ["14836", "14844"],
      ["14836", "14846"]
    ]},
-  {"course": "BUAD 307", "exclude_full": false, "known_bug": ["bug1"], "why": "Each lecture with its own letter's discussions (4 + 4 + 5 + 5 = 18), plus Chen's 14851 and 14852 on their own: a Lecture/Discussion is the lecture and its discussion in one section (Chen's 76 students take no other discussion). Today every option adds a Chen section.",
+  {"course": "BUAD 307", "exclude_full": false, "why": "Each lecture with its own letter's discussions (4 + 4 + 5 + 5 = 18), plus Chen's 14851 and 14852 on their own: a Lecture/Discussion is the lecture and its discussion in one section (Chen's 76 students take no other discussion). Before Phase 2, every option added a Chen section.",
    "expected": [
      ["14800", "14802"],
      ["14800", "14804"],
@@ -321,7 +316,7 @@
      ["22000", "22003"],
      ["22000", "22004"]
    ]},
-  {"course": "CORE 103", "exclude_full": true, "known_bug": ["bug1"], "why": "63513 (A) or 63516 (B) with a discussion of its own letter and either lab (8); combined 63520 or 63521 with either lab (4). The lettered lectures reach the no-letter labs by fallback (55 = 23 + 32). Nothing is full. Today every option adds a combined section, and 8 of the 16 are impossible.",
+  {"course": "CORE 103", "exclude_full": true, "why": "63513 (A) or 63516 (B) with a discussion of its own letter and either lab (8); combined 63520 or 63521 with either lab (4). The lettered lectures reach the no-letter labs by fallback (55 = 23 + 32). Nothing is full. Before Phase 2, every option added a combined section, and 8 of the 16 were impossible.",
    "expected": [
      ["63513", "63514", "63523"],
      ["63513", "63514", "63524"],
@@ -336,7 +331,7 @@
      ["63521", "63523"],
      ["63521", "63524"]
    ]},
-  {"course": "CORE 103", "exclude_full": false, "known_bug": ["bug1"], "why": "Same 12 as with exclude-full on: nothing is full.",
+  {"course": "CORE 103", "exclude_full": false, "why": "Same 12 as with exclude-full on: nothing is full.",
    "expected": [
      ["63513", "63514", "63523"],
      ["63513", "63514", "63524"],

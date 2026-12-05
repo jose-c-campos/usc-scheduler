@@ -73,14 +73,16 @@ std::vector<SpotOptions> ScheduleGenerator::prepare_spot_options(
             auto sections = db->query_sections_from_db(code);
             if (sections.empty()) { std::cerr << "  ✖ no sections\n"; continue; }
 
-            /* ── the course's options (bundles.h) ─────────────────────────── */
+            /* ── the course's options (bundles.h), and one line about them ──── */
+            BundleReport report;
             for (auto& option : build_bundles(sections, prefs.get_exclude_full_sections(),
-                                              &std::cout)) {
+                                              &report)) {
                 spot_options.emplace_back(
                     spot_idx, code,
                     static_cast<int>(spot_options.size()),
                     std::move(option));
             }
+            std::cout << "  " << describe_bundles(code, report) << '\n';
         }     // end class loop
 
         if (!spot_options.empty()) result.push_back(std::move(spot_options));
@@ -347,16 +349,11 @@ bool is_valid_schedule(const Schedule& schedule, const std::vector<std::vector<s
         if (std::find(class_spots[spot_idx].begin(), class_spots[spot_idx].end(), item.class_code) == class_spots[spot_idx].end())
             return false;
 
-        // 2. For each class, must have all required section types
-        // You may already have a function for this, but here's a generic version:
-        std::set<std::string> required_types = db->get_required_section_types(item.class_code);
-        std::set<std::string> present_types;
-        for (const auto& section : item.sections) {
-            present_types.insert(section.get_section_type());
-        }
-        for (const auto& req : required_types) {
-            if (present_types.count(req) == 0) return false;
-        }
+        // 2. Its option must be one of the course's formats, with one section of each
+        //    type that format needs (bundles.h)
+        if (!option_is_complete(item.sections,
+                                format_needs(db->get_required_section_types(item.class_code))))
+            return false;
     }
     return true;
 }
