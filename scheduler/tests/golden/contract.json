@@ -19,5 +19,9 @@
    "known": {"clash_free": ["bug1b"], "golden_options": ["bug1b"], "clean_days": ["bug3"]}},
   {"name": "healthy-courses", "spots": ["TAC 115", "CSCI 170", "COLT 102"], "exclude_full": false,
    "why": "96 schedules, top 10 returned. These courses pair correctly today, so every option is valid however ties fall.",
+   "known": {"clean_days": ["bug3"]}},
+  {"name": "every-preference", "spots": ["TAC 115", "CSCI 170", "COLT 102"], "exclude_full": false,
+   "preferences": "morning|Monday,Friday|shorter-frequent|1|1",
+   "why": "The same healthy courses, with every preference set, in the exact form the site sends (server.js formatForCli). Until 2026-12-04 any day off crashed the engine: a segfault in the production build.",
    "known": {"clean_days": ["bug3"]}}
 ]}

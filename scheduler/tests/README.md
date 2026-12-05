@@ -4,7 +4,7 @@ Three layers, all run by the `engine-tests` CI job on every pull request:
 
 | Layer | What it proves | Where |
 |---|---|---|
-| Unit tests (GoogleTest, no DB) | Pure helpers: time parsing, overlap, day bits | `unit/` |
+| Unit tests (GoogleTest, no DB) | One course's options (`build_bundles`), the clash rule (`sections_conflict`), professor points, the days-off score, repeatable rankings (ties), the guard rails, time parsing and day bits. Plus one CTest on the binary itself: a `--json` search with no courses returns no schedules | `unit/`, `CMakeLists.txt` |
 | Golden bundles | For 16 real courses, the exact options (lecture + discussion/lab/quiz combinations) the engine offers, with "exclude full sections" on and off | `golden/bundles.json` |
 | Output contract | Real `--json` multi-course searches: the JSON parses, at most 10 schedules, scores descending, no clashes (rechecked from the JSON), every option in the golden set, clean names and days, the three log lines the frontend parses, the same answer twice | `golden/contract.json` |
 
@@ -69,3 +69,5 @@ scheduler/build-test/scheduler --dump-bundles --semester 20271 --class-spots "AM
 ```
 - The engine's progress lines go to stderr. They also say why a lecture was left out.
 - On production, the same command answers "why isn't section X offered?".
+
+**See how each schedule was scored:** add `--verbose` to a normal search. It prints every schedule's score breakdown, so keep the search small. The API never passes it: every line the engine prints reaches the student's browser.

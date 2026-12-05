@@ -44,14 +44,17 @@ CLEAN_NAMES = re.compile(rf"^(?:{NAME}(?:, {NAME})*)?$")
 CLEAN_DAYS = re.compile(r"^(?:TBA|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:, (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun))*)$")
 
 
-def preferences(exclude_full):
+NO_PREFERENCES = "no-preference|none|no-preference|0|0"
+
+
+def preferences(exclude_full, prefs=None):
     # time of day | days off | class length | avoid labs | avoid discussions | exclude full
-    return f"no-preference|none|no-preference|0|0|{1 if exclude_full else 0}"
+    return f"{prefs or NO_PREFERENCES}|{1 if exclude_full else 0}"
 
 
-def run_engine(binary, semester, spots, exclude_full, extra, timeout):
+def run_engine(binary, semester, spots, exclude_full, extra, timeout, prefs=None):
     cmd = [binary, "--semester", semester, "--class-spots", "|".join(spots),
-           "--preferences", preferences(exclude_full)] + extra
+           "--preferences", preferences(exclude_full, prefs)] + extra
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
                            errors="replace")
@@ -254,11 +257,12 @@ def run_contract(args, golden, contract, legend):
     errors = known = 0
     for search in contract["searches"]:
         runs = [run_engine(args.binary, args.semester, search["spots"], search["exclude_full"],
-                           ["--json"], args.timeout) for _ in range(2)]
+                           ["--json"], args.timeout, search.get("preferences")) for _ in range(2)]
         result = contract_checks(search, runs, golden_by_course)
         checks, log_lines = result if isinstance(result, tuple) else (result, 0)
+        prefs = f", preferences {search['preferences']}" if search.get("preferences") else ""
         print(f"  {search['name']}: {' | '.join(search['spots'])}, exclude-full "
-              f"{'on' if search['exclude_full'] else 'off'}; {log_lines} log lines before the JSON")
+              f"{'on' if search['exclude_full'] else 'off'}{prefs}; {log_lines} log lines before the JSON")
         marked = search.get("known", {})
         for name in list(checks) + [k for k in marked if k not in checks]:
             outcome = checks.get(name, Outcome(False, "not run (an earlier check failed)"))
