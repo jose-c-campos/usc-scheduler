@@ -1,7 +1,9 @@
 #pragma once
+#include "bundles.h"
 #include "database.h"
 #include "section.h"
 #include "user_preferences.h"
+#include <map>
 #include <vector>
 #include <string>
 #include <memory>
@@ -33,6 +35,11 @@ private:
     // Memory pool for schedules
     std::unique_ptr<std::pmr::synchronized_pool_resource> schedule_pool;
     std::pmr::polymorphic_allocator<ScheduleItem> item_allocator;
+
+    // Each requested course's formats and what they need (bundles.h), from the sections
+    // prepare_spot_options read. The final check on every schedule reads them here, in
+    // memory: it used to query the database once per schedule per course.
+    std::map<std::string, FormatNeeds> course_needs_;
     
     // Helper methods
     bool packages_conflict(const std::vector<Section>& pkg1, 

@@ -7,7 +7,9 @@
 #include <set>
 
 // Forward declaration
-bool is_valid_schedule(const Schedule& schedule, const std::vector<std::vector<std::string>>& class_spots, DatabaseConnection* db);
+static bool is_valid_schedule(const Schedule& schedule,
+                              const std::vector<std::vector<std::string>>& class_spots,
+                              const std::map<std::string, FormatNeeds>& course_needs);
 
 ScheduleGenerator::ScheduleGenerator(std::shared_ptr<DatabaseConnection> db)
     : db(db),
@@ -49,6 +51,7 @@ std::vector<SpotOptions> ScheduleGenerator::prepare_spot_options(
         const UserPreferences& prefs) {
 
     std::vector<SpotOptions> result;
+    course_needs_.clear();
 
     std::cout << "Preparing spot options for "
               << class_spots.size() << " spots:\n";
@@ -72,6 +75,10 @@ std::vector<SpotOptions> ScheduleGenerator::prepare_spot_options(
             std::cout << "Looking up sections for class: '" << code << "'\n";
             auto sections = db->query_sections_from_db(code);
             if (sections.empty()) { std::cerr << "  ✖ no sections\n"; continue; }
+
+            std::set<std::string> types;
+            for (const auto& s : sections) types.insert(s.get_section_type());
+            course_needs_[code] = format_needs(types);
 
             /* ── the course's options (bundles.h), and one line about them ──── */
             BundleReport report;
@@ -308,10 +315,10 @@ std::vector<Schedule> ScheduleGenerator::generate_all_valid_schedules(
     std::cout << "Total schedule building time: " << build_elapsed << "ms for " 
               << current_schedules.size() << " schedules" << std::endl;
     
-    // Filter schedules to only those that fill all spots and have all required section types
+    // Keep only schedules that fill every spot, each with a complete option of its course
     std::vector<Schedule> valid_schedules;
     for (const auto& sched : current_schedules) {
-        if (is_valid_schedule(sched, class_spots, db.get())) {
+        if (is_valid_schedule(sched, class_spots, course_needs_)) {
             valid_schedules.push_back(sched);
             if (valid_schedules.size() >= static_cast<size_t>(limit)) break;
         }
@@ -339,8 +346,10 @@ Schedule ScheduleGenerator::copy_schedule_pooled(const Schedule& src) {
     return new_schedule;
 }
 
-// Helper: returns true if schedule fills all spots and all required section types for each class
-bool is_valid_schedule(const Schedule& schedule, const std::vector<std::vector<std::string>>& class_spots, DatabaseConnection* db) {
+// Helper: returns true if schedule fills all spots, each with a complete option of its course
+static bool is_valid_schedule(const Schedule& schedule,
+                              const std::vector<std::vector<std::string>>& class_spots,
+                              const std::map<std::string, FormatNeeds>& course_needs) {
     // 1. Each spot must be filled by exactly one class from that spot
     if (schedule.size() != class_spots.size()) return false;
     for (size_t spot_idx = 0; spot_idx < class_spots.size(); ++spot_idx) {
@@ -351,8 +360,8 @@ bool is_valid_schedule(const Schedule& schedule, const std::vector<std::vector<s
 
         // 2. Its option must be one of the course's formats, with one section of each
         //    type that format needs (bundles.h)
-        if (!option_is_complete(item.sections,
-                                format_needs(db->get_required_section_types(item.class_code))))
+        const auto course = course_needs.find(item.class_code);
+        if (course == course_needs.end() || !option_is_complete(item.sections, course->second))
             return false;
     }
     return true;

@@ -53,8 +53,6 @@ public:
     int get_port() const { return port_; }
     std::string get_semester() const { return semester_; }
 
-    std::set<std::string> get_required_section_types(const std::string& class_code) const;
-
 private:
     PGconn* conn;
     std::string semester_;
