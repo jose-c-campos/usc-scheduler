@@ -1,22 +1,26 @@
 """The RMP gate's rule, as pure functions (no I/O): is this RateMyProfessors page this USC professor's?
 
-The user's rule (2026-12-05; claude/RMP_FIX_HANDOFF.md §3.1). A page is accepted for a USC name only when
-all three hold, otherwise the name gets no rating:
+The user's rule (2026-12-05, revised after the Phase 2 sample; claude/RMP_FIX_HANDOFF.md §3.1). A page is
+accepted for a USC name only when all three hold; otherwise the name gets no rating:
 
-1. School: the page's own school (RMP's `school.id`, not just the search filter) is USC on RMP: the main
-   "University of Southern California" page or one of its 7 sub-schools.
-2. Name: first and last name equal, ignoring case, accents, punctuation, hyphens and spaces
-   ("T.J. Wong" = "TJ Wong"). Variants come only from the two names themselves, never from a nickname list:
-   a second name in parentheses ("Eunjin (Anna) Kim"), any given name listed ("W. Martin Kast" ~ "Martin
-   Kast"), a first-name initial ("D. Sokol" ~ "Daniel Sokol"), a compound or hyphenated surname's full form
-   or either part ("Barrington-Trimis" ~ "Barrington"). A generational suffix (Jr, Sr, II, III, IV) isn't
-   part of the last name (the user, 2026-12-05).
-3. Course: at least one review is for a course this name teaches or taught in a semester the DB holds,
-   by exact code after removing spaces and punctuation ("PHIL317" = "PHIL 317"; "PHYS135" is not
-   "PHYS 135A"). The same subject or school doesn't count, and RMP's department is never evidence.
+1. School: the page's own school (RMP's `school.id`) is USC on RMP: the main page or one of its 7 sub-schools.
+2. Name: the surname matches (a compound or hyphenated surname's full form or either part; a generational
+   suffix like Jr or III ignored), and either the first names agree ("full": equal, a middle name or a name in
+   parentheses that the other side lists, or a first-name initial: "D. Sokol" ~ "Daniel Sokol") or only their
+   first initials match ("initial": "Mike Chen" ~ "Michael Chen"). No nickname list.
+3. Evidence, from the reviews, against the courses this name teaches or taught in any semester the DB holds:
+   - exact:   the same course ("PHIL317" = "PHIL 317");
+   - split:   the same subject and number, letters aside: a course split into parts ("MUCO233" ~ "MUCO 233A",
+              "PHYS135B" ~ "PHYS 135A", and the other way round);
+   - number:  no subject written, the same number ("324" ~ "LAW 324"; "135A" ~ "PHYS 135B");
+   - subject: only the subject matches ("EE479" for someone teaching EE 631). This confirms the page for the
+              overall rating only.
+   Exact, split and number evidence also give each matched course its own rating, from the reviews that
+   matched it. A cross-listed USC course ("ACAD 203 (AME 201)") matches under either code.
 
-No reviews, or none for such a course: no rating, even for an exact name. When several pages pass (RMP
-duplicates of one person), the one with the most ratings wins.
+No reviews, or no evidence: no rating. RMP's department text is never evidence. Safeguards the user decides
+on are in `Rules`. When several pages pass, the strongest evidence wins, then the closer name, then the most
+ratings; two different people tied at the top is ambiguous, so no rating.
 """
 from __future__ import annotations
 
@@ -41,9 +45,38 @@ MAX_HITS = 10  # only RMP's top 10 results are read (the user, 2026-12-05)
 SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv"})
 
 CONFIRMED, REJECTED, NOT_FOUND = "confirmed", "rejected", "not_found"
-# Why a name got no rating. NO_REVIEWS and NO_COURSE are "the name matches, but there's no proof".
-NO_REVIEWS, NO_COURSE, NOT_USC, NAME_DIFFERS = "no_reviews", "no_course", "school_not_usc", "name_differs"
+# Why a name got no rating.
+NO_REVIEWS, NO_COURSE = "no_reviews", "no_course"   # the name matches, but no proof
+WEAK = "weak"                                         # evidence a safeguard (Rules) doesn't accept
+AMBIGUOUS = "ambiguous"                               # two different people pass equally
+NOT_USC, NAME_DIFFERS = "school_not_usc", "name_differs"
 NO_PROOF = (NO_REVIEWS, NO_COURSE)
+
+FULL, INITIAL = "full", "initial"                     # how well the names match
+EXACT, SPLIT, NUMBER, SUBJECT = "exact", "split", "number", "subject"   # evidence, strongest first
+COURSE_LEVELS = (EXACT, SPLIT, NUMBER)                # these also give a course its own rating
+_RANK = {EXACT: 4, SPLIT: 3, NUMBER: 2, SUBJECT: 1, FULL: 2, INITIAL: 1}
+
+
+@dataclass(frozen=True)
+class Rules:
+    """Safeguards on top of the user's rule (agent proposals, 2026-12-05; each is the user's call).
+
+    initial_needs_unique: an "initial" name match (Mike ~ Michael) counts only if no other USC name in our data
+        shares that first initial and surname. USC lists different people that way in one subject: Feifei and
+        Feng Qian (both EE), Shrikanth and Sridhar Narayanan (both EE).
+    subject_needs_full_name: subject-only evidence (overall rating only) needs first names that agree, not just
+        an initial: the weakest name with the weakest evidence.
+    number_needs_consistent_subjects: a review written as a bare number ("308") counts only if the page's other
+        reviews either name no subject or include a subject this name teaches.
+    """
+    initial_needs_unique: bool = True
+    subject_needs_full_name: bool = True
+    number_needs_consistent_subjects: bool = True
+
+
+DEFAULT_RULES = Rules()
+AS_WRITTEN = Rules(False, False, False)  # the user's rule with none of the safeguards
 
 
 # ─── names ───────────────────────────────────────────────────────────────────
@@ -126,8 +159,8 @@ def rmp_reading(first: str | None, last: str | None) -> tuple[list[Given], set[s
     return _given(_words(first_rest), first_parens), _surname_keys(_drop_suffix(_words(last_rest), keep=1))
 
 
-def _given_compatible(a: Given, b: Given) -> bool:
-    """Equal given names match in any position (middle names included). An initial stands only for a first name:
+def _given_agree(a: Given, b: Given) -> bool:
+    """Equal given names agree in any position (middle names included). An initial stands only for a first name:
     'D. Sokol' ~ 'Daniel Sokol', but 'Lenard Smith' isn't 'Stacy L Smith' and 'T.J. Wong' isn't 'Yu Ting Wong'."""
     if a.key == b.key:
         return True
@@ -138,35 +171,98 @@ def _given_compatible(a: Given, b: Given) -> bool:
     return a.key[0] == b.key[0]  # 'D.' ~ 'Daniel'
 
 
-def names_match(usc_name: str, rmp_first: str | None, rmp_last: str | None) -> bool:
-    """First and last name equal, with only the variants written in the two names (module docstring)."""
+def name_level(usc_name: str, rmp_first: str | None, rmp_last: str | None) -> str | None:
+    """FULL (first names agree), INITIAL (surname + first initial only: Michael ~ Mike), or None."""
     rmp_given, rmp_surnames = rmp_reading(rmp_first, rmp_last)
     if not rmp_given or not rmp_surnames:
-        return False
+        return None
+    best = None
     for given, surnames in usc_readings(usc_name):
-        if surnames & rmp_surnames and any(_given_compatible(u, r) for u in given for r in rmp_given):
-            return True
-    return False
+        if not surnames & rmp_surnames:
+            continue
+        if any(_given_agree(u, r) for u in given for r in rmp_given):
+            return FULL
+        if {u.key[0] for u in given if u.first} & {r.key[0] for r in rmp_given if r.first}:
+            best = INITIAL
+    return best
+
+
+def names_match(usc_name: str, rmp_first: str | None, rmp_last: str | None) -> bool:
+    return name_level(usc_name, rmp_first, rmp_last) is not None
+
+
+def initial_keys(usc_name: str) -> set[tuple[str, str]]:
+    """(first initial, surname key) pairs a USC name can be read as: who else an "initial" match could mean."""
+    keys = set()
+    for given, surnames in usc_readings(usc_name):
+        for g in given:
+            if g.first:
+                keys |= {(g.key[0], s) for s in surnames}
+    return keys
+
+
+def shared_initials(names) -> dict[str, bool]:
+    """{name: True if another of these names shares a (first initial, surname) reading with it}."""
+    owners: dict[tuple[str, str], set[str]] = {}
+    for name in names:
+        for key in initial_keys(name):
+            owners.setdefault(key, set()).add(name)
+    return {name: any(len(owners[k]) > 1 for k in initial_keys(name)) for name in names}
 
 
 # ─── courses ─────────────────────────────────────────────────────────────────
 
 def course_key(code: str | None) -> str:
-    """'PHIL 317' and 'phil317' -> 'PHIL317'. Letters stay: 'PHYS 135A' -> 'PHYS135A' (not 'PHYS135')."""
+    """'PHIL 317' and 'phil317' -> 'PHIL317'. Letters stay: 'PHYS 135A' -> 'PHYS135A'."""
     return re.sub(r"[^A-Z0-9]", "", (code or "").upper())
 
 
-Taught = dict  # course_key -> {"code": "PHIL 317", "semesters": ["20253", "20271"]}
+_COURSE = re.compile(r"([A-Z]*)(\d{3})([A-Z]*)")
+
+
+class Course(NamedTuple):
+    subject: str | None  # None when a review gives only the number ("324")
+    number: str          # USC numbers are 3 digits
+    letters: str         # 'A' in 135A; '' for none
+
+
+def parse_review_class(text: str | None) -> Course | None:
+    """'PHIL317' -> (PHIL, 317, ''), '324' -> (None, 324, ''), '135A' -> (None, 135, A); 'ENGGRAD' -> None."""
+    m = _COURSE.fullmatch(course_key(text))
+    return Course(m.group(1) or None, m.group(2), m.group(3)) if m else None
+
+
+def parse_usc_code(code: str) -> list[Course]:
+    """'PHYS 135A' -> [(PHYS, 135, A)]; a cross-listing 'ACAD 203 (AME 201)' -> both courses."""
+    found = []
+    for part in [re.sub(r"\(.*?\)", " ", code), *re.findall(r"\(([^)]*)\)", code)]:
+        m = _COURSE.fullmatch(course_key(part))
+        if m and m.group(1):
+            found.append(Course(m.group(1), m.group(2), m.group(3)))
+    return found
+
+
+def course_level(review: Course, usc: Course) -> str | None:
+    """EXACT, SPLIT (letters differ), NUMBER (the review gives no subject), or None."""
+    if review.number != usc.number:
+        return None
+    if review.subject is None:
+        return NUMBER
+    if review.subject != usc.subject:
+        return None
+    return EXACT if review.letters == usc.letters else SPLIT
+
+
+Taught = dict  # USC course code -> {"code": "PHIL 317", "semesters": ["20253", "20271"]}
 
 
 def taught_index(rows) -> dict[str, Taught]:
-    """{name: {course_key: {"code", "semesters"}}} from (name, code, semester) rows: every semester the DB holds."""
+    """{name: {code: {"code", "semesters"}}} from (name, code, semester) rows: every semester the DB holds."""
     index: dict[str, Taught] = {}
     for name, code, semester in rows:
-        key = course_key(code)
-        if not name or not key:
+        if not name or not course_key(code):
             continue
-        entry = index.setdefault(name, {}).setdefault(key, {"code": code, "semesters": []})
+        entry = index.setdefault(name, {}).setdefault(code, {"code": code, "semesters": []})
         if semester not in entry["semesters"]:
             entry["semesters"].append(semester)
     for courses in index.values():
@@ -175,18 +271,48 @@ def taught_index(rows) -> dict[str, Taught]:
     return index
 
 
-def course_matches(reviews: list[dict], taught: Taught) -> list[dict]:
-    """The courses this name taught that the reviews are for, most-reviewed first."""
-    counts: dict[str, int] = {}
+@dataclass
+class Evidence:
+    level: str | None = None                        # the strongest: EXACT > SPLIT > NUMBER > SUBJECT
+    courses: dict = field(default_factory=dict)     # USC code -> {"code", "semesters", "level", "reviews": [...]}
+    subjects: list = field(default_factory=list)    # taught subjects some review names (SUBJECT level)
+    review_subjects: set = field(default_factory=set)  # every subject the page's reviews name
+    taught_subjects: set = field(default_factory=set)
+
+    def numbers_consistent(self) -> bool:
+        """No subject named on the page, or one this name teaches."""
+        return not self.review_subjects or bool(self.review_subjects & self.taught_subjects)
+
+
+def evidence(reviews: list[dict], taught: Taught) -> Evidence:
+    """Match every review against every course this name teaches or taught (module docstring, rule 3)."""
+    usc = [(entry, course) for entry in taught.values() for course in parse_usc_code(entry["code"])]
+    ev = Evidence(taught_subjects={course.subject for _entry, course in usc})
+    subjects = []
     for review in reviews or []:
-        key = course_key(review.get("class"))
-        if key and key in taught:
-            counts[key] = counts.get(key, 0) + 1
-    def latest(key):  # ties go to the course taught most recently
-        semesters = [s for s in taught[key]["semesters"] if str(s).isdigit()]
-        return -int(max(semesters)) if semesters else 0
-    return [{"code": taught[k]["code"], "semesters": taught[k]["semesters"], "reviews": n}
-            for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], latest(kv[0]), kv[0]))]
+        parsed = parse_review_class(review.get("class"))
+        if not parsed:
+            continue
+        if parsed.subject:
+            ev.review_subjects.add(parsed.subject)
+        matched = False
+        for entry, course in usc:
+            level = course_level(parsed, course)
+            if not level:
+                continue
+            matched = True
+            hit = ev.courses.setdefault(entry["code"], {"code": entry["code"], "semesters": entry["semesters"],
+                                                        "level": level, "reviews": []})
+            if not any(r is review for r in hit["reviews"]):  # a cross-listed course can match one review twice
+                hit["reviews"].append(review)
+            if _RANK[level] > _RANK[hit["level"]]:
+                hit["level"] = level
+        if not matched and parsed.subject in ev.taught_subjects:
+            subjects.append(parsed.subject)
+    ev.subjects = sorted(set(subjects))
+    levels = [hit["level"] for hit in ev.courses.values()]
+    ev.level = max(levels, key=_RANK.get) if levels else (SUBJECT if ev.subjects else None)
+    return ev
 
 
 # ─── the decision ────────────────────────────────────────────────────────────
@@ -194,10 +320,12 @@ def course_matches(reviews: list[dict], taught: Taught) -> list[dict]:
 @dataclass
 class Decision:
     status: str                  # confirmed | rejected | not_found
-    kind: str                    # main | sub (confirmed); a NO_PROOF / NOT_USC / NAME_DIFFERS reason; or not_found
+    kind: str                    # main | sub (confirmed); a rejection reason; or not_found
     evidence: str
     chosen: dict | None = None   # the confirmed hit, with its reviews
-    checked: list[dict] = field(default_factory=list)  # every hit read, with its checks (for the report)
+    level: str | None = None     # the confirmed page's evidence (EXACT, SPLIT, NUMBER, SUBJECT)
+    course_ratings: dict = field(default_factory=dict)  # USC code -> the reviews behind that course's rating
+    checked: list[dict] = field(default_factory=list)   # every hit read, with its checks (for the report)
 
 
 def school_id(hit: dict) -> str | None:
@@ -216,12 +344,18 @@ def school_label(hit: dict) -> str:
 
 
 def needs_reviews(usc_name: str, hit: dict) -> bool:
-    """Reviews are fetched only for a USC hit whose name matches: strangers' reviews are never downloaded."""
+    """Reviews are fetched only for a USC hit whose name matches (initial matches included)."""
     return is_usc(hit) and names_match(usc_name, hit.get("firstName"), hit.get("lastName"))
 
 
 def _rmp_name(hit: dict) -> str:
     return f"{hit.get('firstName') or ''} {hit.get('lastName') or ''}".strip()
+
+
+def _same_person(a: dict, b: dict) -> bool:
+    """Two RMP pages whose names fully agree are one person's duplicates ("Christelle Bovet" and
+    "Christelle Fischer-Bovet"); an initial-only likeness ("Mike" / "Michael") is not enough."""
+    return name_level(_rmp_name(a), b.get("firstName"), b.get("lastName")) == FULL
 
 
 def _codes(items, limit=4) -> str:
@@ -230,30 +364,53 @@ def _codes(items, limit=4) -> str:
     return shown + (f" (+{len(items) - limit} more)" if len(items) > limit else "")
 
 
-def check_hit(usc_name: str, taught: Taught, hit: dict) -> dict:
-    """One hit's three checks. `hit["reviews"]` is None when they weren't fetched (not needed)."""
-    name_ok = names_match(usc_name, hit.get("firstName"), hit.get("lastName"))
+def _course_phrase(hit: dict) -> str:
+    """'course MUCO 233A (20271), from MUCO233 reviews (split course)'."""
+    head = f"course {hit['code']} ({hit['semesters'][-1]})"
+    if hit["level"] == EXACT:
+        return head
+    written = sorted({course_key(r.get("class")) for r in hit["reviews"]})
+    why = "split course" if hit["level"] == SPLIT else "no subject written"
+    return f"{head}, from {_codes(written, 3)} reviews ({why})"
+
+
+def check_hit(usc_name: str, taught: Taught, hit: dict, rules: Rules = DEFAULT_RULES,
+              initial_shared: bool = False) -> dict:
+    """One hit's checks. `hit["reviews"]` is None when they weren't fetched (not needed)."""
+    name = name_level(usc_name, hit.get("firstName"), hit.get("lastName"))
     usc = is_usc(hit)
     reviews = hit.get("reviews")
-    matches = course_matches(reviews, taught) if (name_ok and usc and reviews) else []
-    if not name_ok:
-        kind = NAME_DIFFERS
+    ev = evidence(reviews, taught) if (name and usc and reviews) else Evidence()
+    weak = None
+    if not name:
+        result = NAME_DIFFERS
     elif not usc:
-        kind = NOT_USC
+        result = NOT_USC
     elif not reviews:
-        kind = NO_REVIEWS
-    elif not matches:
-        kind = NO_COURSE
+        result = NO_REVIEWS
+    elif ev.level is None:
+        result = NO_COURSE
     else:
-        kind = CONFIRMED
+        if name == INITIAL and rules.initial_needs_unique and initial_shared:
+            weak = "another USC name shares this first initial and surname"
+        elif ev.level == SUBJECT and name == INITIAL and rules.subject_needs_full_name:
+            weak = "only the subject matches, and only the first initial"
+        elif ev.level == NUMBER and rules.number_needs_consistent_subjects and not ev.numbers_consistent():
+            weak = (f"only bare course numbers match, and the page's reviews are for "
+                    f"{_codes(sorted(ev.review_subjects))}, not a subject taught here")
+        result = WEAK if weak else CONFIRMED
+    classes = sorted({course_key(r.get("class")) for r in reviews or []} - {""})
     return {"id": hit.get("id"), "firstName": hit.get("firstName"), "lastName": hit.get("lastName"),
             "school": hit.get("school"), "department": hit.get("department"),
             "numRatings": hit.get("numRatings"), "reviews": None if reviews is None else len(reviews),
-            "name_ok": name_ok, "school_ok": usc, "courses": matches, "result": kind}
+            "classes": classes, "name": name, "school_ok": usc, "level": ev.level,
+            "courses": [{"code": c["code"], "semesters": c["semesters"], "level": c["level"],
+                         "reviews": len(c["reviews"])} for c in ev.courses.values()],
+            "subjects": ev.subjects, "weak": weak, "result": result, "_evidence": ev}
 
 
-def _no_proof_evidence(usc_name: str, taught: Taught, hit: dict, kind: str) -> str:
-    who = f"name matches ({_rmp_name(hit)}, {school_label(hit)})"
+def _no_proof_evidence(taught: Taught, hit: dict, kind: str, name: str) -> str:
+    who = f"name matches ({_rmp_name(hit)}, {school_label(hit)}{', first initial only' if name == INITIAL else ''})"
     if kind == NO_REVIEWS:
         return f"{who}, 0 reviews"
     reviews = hit.get("reviews") or []
@@ -261,42 +418,64 @@ def _no_proof_evidence(usc_name: str, taught: Taught, hit: dict, kind: str) -> s
     taught_codes = sorted(entry["code"] for entry in taught.values())
     if not classes:
         return f"{who}, {len(reviews)} reviews, none with a class code"
-    return (f"{who}, {len(reviews)} reviews, none for a course taught here: reviews for {_codes(classes)}; "
-            f"taught {_codes(taught_codes) or 'nothing on record'}")
+    return (f"{who}, {len(reviews)} reviews, none for a course or subject taught here: reviews for "
+            f"{_codes(classes)}; taught {_codes(taught_codes) or 'nothing on record'}")
 
 
-def decide(usc_name: str, taught: Taught, hits: list[dict]) -> Decision:
-    """Apply the rule to the hits RMP returned for one name (any schools, in search order)."""
+def decide(usc_name: str, taught: Taught, hits: list[dict], rules: Rules = DEFAULT_RULES,
+           initial_shared: bool = False) -> Decision:
+    """Apply the rule to the hits RMP returned for one name (any schools, in search order).
+
+    `initial_shared`: another USC name in our data shares this name's first initial and surname
+    (shared_initials), which matters for Rules.initial_needs_unique.
+    """
     seen, unique = set(), []
     for hit in hits:
         if hit.get("id") not in seen:
             seen.add(hit.get("id"))
             unique.append(hit)
-    checked = [check_hit(usc_name, taught, hit) for hit in unique]
+    checked = [check_hit(usc_name, taught, hit, rules, initial_shared) for hit in unique]
+    report = [{k: v for k, v in c.items() if k != "_evidence"} for c in checked]
     if not unique:
-        return Decision(NOT_FOUND, NOT_FOUND, "RMP returned nobody for this name at USC", checked=checked)
+        return Decision(NOT_FOUND, NOT_FOUND, "RMP returned nobody for this name at USC", checked=report)
 
     passing = [(hit, c) for hit, c in zip(unique, checked) if c["result"] == CONFIRMED]
     if passing:
-        # The most-rated page wins; ties keep search order (main school first).
-        hit, c = max(passing, key=lambda hc: (hc[0].get("numRatings") or 0, -unique.index(hc[0])))
-        top = c["courses"][0]
-        evidence = f"name + {school_label(hit)} + course {top['code']} ({top['semesters'][-1]})"
-        if len(c["courses"]) > 1:
-            evidence += f", +{len(c['courses']) - 1} more"
+        def strength(hc):
+            return (_RANK[hc[1]["level"]], _RANK[hc[1]["name"]])
+        top = max(strength(hc) for hc in passing)
+        best = [hc for hc in passing if strength(hc) == top]
+        if not all(_same_person(best[0][0], h) for h, _c in best[1:]):  # two people pass equally: can't tell which
+            names = ", ".join(sorted(_rmp_name(h) for h, _c in best))
+            return Decision(REJECTED, AMBIGUOUS, f"ambiguous: {names} pass equally", checked=report)
+        hit, c = max(best, key=lambda hc: (hc[0].get("numRatings") or 0, -unique.index(hc[0])))
+        ev = c["_evidence"]
+        name_note = " (first initial only)" if c["name"] == INITIAL else ""
+        if ev.level in COURSE_LEVELS:
+            ranked = sorted(ev.courses.values(), key=lambda x: (-_RANK[x["level"]], -len(x["reviews"]),
+                                                                  -int(x["semesters"][-1]), x["code"]))
+            text = _course_phrase(ranked[0]) + (f", +{len(ranked) - 1} more" if len(ranked) > 1 else "")
+        else:
+            text = f"subject {_codes(ev.subjects)} (overall rating only)"
+        evidence_text = f"name{name_note} + {school_label(hit)} + {text}"
         if len(passing) > 1:
-            evidence += f"; {len(passing)} pages passed, the most-rated kept"
+            evidence_text += f"; {len(passing)} pages passed, the strongest kept"
         kind = "main" if school_id(hit) == MAIN_SCHOOL_ID else "sub"
-        return Decision(CONFIRMED, kind, evidence, chosen=hit, checked=checked)
+        ratings = {code: matched["reviews"] for code, matched in ev.courses.items()}
+        return Decision(CONFIRMED, kind, evidence_text, chosen=hit, level=ev.level, course_ratings=ratings,
+                        checked=report)
 
-    for kind in (NO_COURSE, NO_REVIEWS):  # the best near miss: the name and school matched
-        for hit, c in zip(unique, checked):
-            if c["result"] == kind:
-                return Decision(REJECTED, kind, _no_proof_evidence(usc_name, taught, hit, kind), checked=checked)
+    for name in (FULL, INITIAL):  # the best near miss: the name and school matched, the closest name first
+        for kind in (WEAK, NO_COURSE, NO_REVIEWS):
+            for hit, c in zip(unique, checked):
+                if c["result"] == kind and c["name"] == name:
+                    text = (f"name matches ({_rmp_name(hit)}, {school_label(hit)}), evidence not accepted: "
+                            f"{c['weak']}" if kind == WEAK else _no_proof_evidence(taught, hit, kind, c["name"]))
+                    return Decision(REJECTED, kind, text, checked=report)
     for hit, c in zip(unique, checked):
         if c["result"] == NOT_USC:
             return Decision(REJECTED, NOT_USC,
                             f"name matches ({_rmp_name(hit)}) but the page's school is "
-                            f"{(hit.get('school') or {}).get('name') or 'unknown'}, not USC", checked=checked)
+                            f"{(hit.get('school') or {}).get('name') or 'unknown'}, not USC", checked=report)
     closest = ", ".join(f"{_rmp_name(h)} ({school_label(h)})" for h in unique[:3])
-    return Decision(REJECTED, NAME_DIFFERS, f"no name matches; RMP's closest: {closest}", checked=checked)
+    return Decision(REJECTED, NAME_DIFFERS, f"no name matches; RMP's closest: {closest}", checked=report)

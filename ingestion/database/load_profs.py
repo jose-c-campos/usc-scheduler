@@ -1,13 +1,16 @@
 """Look up every instructor on RateMyProfessors; keep a rating only when the page is proven to be theirs.
 
-The RMP gate (claude/RMP_FIX_HANDOFF.md §3; the user's rule, 2026-12-05): name + USC school + a review for a
-course this name teaches or taught (rmp_match.py). For each name, exactly as USC lists it:
+The RMP gate (claude/RMP_FIX_HANDOFF.md §3; the user's rule, 2026-12-05, revised after the sample): name + USC
+school + evidence from the reviews: the same course, a split course (MUCO 233 ~ 233A), a bare course number
+("324" ~ LAW 324), or, for the overall rating only, the same subject (rmp_match.py). For each name, exactly as
+USC lists it:
   1. search RMP's main USC school (one request; only the top 10 hits are read);
   2. fetch reviews only for hits whose name matches and whose school is USC's, then decide;
   3. if nothing is confirmed there, search all 7 USC sub-schools (7 requests) and decide over those.
 Then, in one transaction per name:
-  - confirmed: RMP's id, school, own names and department; ratings from its reviews; its reviews (replacing
-    the row's old ones) and the row's per-course ratings; status and evidence;
+  - confirmed: RMP's id, school, own names and department; the overall rating from its reviews; its reviews
+    (replacing the row's old ones); a per-course rating for each USC course the reviews were matched to, and
+    only those (subject-only evidence gives none); status and evidence;
   - rejected / not found: an existing row is blanked (RMP fields and ratings NULL, reviews and per-course
     rows deleted), with status and evidence. No row is created for such a name;
   - a lookup error (timeout, RMP refused, bad output): nothing is written; next week's run retries it.
@@ -76,12 +79,9 @@ INSERT_REVIEW_SQL = """
     VALUES (%s, %s, %s, %s, %s, %s)
     ON CONFLICT (professor_id, date, review_text) DO NOTHING
 """
-COURSE_RATINGS_SQL = """
+INSERT_COURSE_RATING_SQL = """
     INSERT INTO prof_course_ratings (professor_id, course_code, avg_quality, avg_difficulty, num_reviews)
-    SELECT professor_id, course_code, AVG(quality_rating), AVG(difficulty_rating), COUNT(*)
-    FROM reviews
-    WHERE professor_id = %s AND course_code IS NOT NULL AND btrim(course_code) <> ''
-    GROUP BY professor_id, course_code
+    VALUES (%s, %s, %s, %s, %s)
 """
 BLANK_SQL = """
     UPDATE professors SET
@@ -188,18 +188,20 @@ def fetch_hits(cli: RmpCli, name: str, school_ids: list[str], fetched: dict) -> 
     return hits
 
 
-def lookup(cli: RmpCli, name: str, taught: dict) -> rmp_match.Decision:
+def lookup(cli: RmpCli, name: str, taught: dict, initial_shared: bool = False,
+           rules: rmp_match.Rules = rmp_match.DEFAULT_RULES) -> rmp_match.Decision:
     """Main school first; all 7 sub-schools only when the main school confirms nobody (RMP_FIX_HANDOFF.md §3.2)."""
     fetched: dict = {}
     main_hits = fetch_hits(cli, name, [rmp_match.MAIN_SCHOOL_ID], fetched)
-    decision = rmp_match.decide(name, taught, main_hits)
+    decision = rmp_match.decide(name, taught, main_hits, rules, initial_shared)
     if decision.status == rmp_match.CONFIRMED:
         return decision
     sub_hits = fetch_hits(cli, name, rmp_match.SUB_SCHOOL_IDS, fetched)
-    sub = rmp_match.decide(name, taught, sub_hits)
-    if sub.status == rmp_match.CONFIRMED:
+    sub = rmp_match.decide(name, taught, sub_hits, rules, initial_shared)
+    if sub.status == rmp_match.CONFIRMED:  # the report lists every hit read, the main school's too
+        sub.checked = rmp_match.decide(name, taught, main_hits + sub_hits, rules, initial_shared).checked
         return sub
-    return rmp_match.decide(name, taught, main_hits + sub_hits)  # the best near miss over all 8 schools
+    return rmp_match.decide(name, taught, main_hits + sub_hits, rules, initial_shared)  # best near miss, all 8
 
 
 # ─── writing ─────────────────────────────────────────────────────────────────
@@ -238,8 +240,24 @@ def write_confirmed(cur, name: str, decision: rmp_match.Decision, checked_at) ->
     if rows:
         cur.executemany(INSERT_REVIEW_SQL, rows)
     cur.execute("DELETE FROM prof_course_ratings WHERE professor_id = %s", (professor_id,))
-    cur.execute(COURSE_RATINGS_SQL, (professor_id,))
+    course_rows = course_rating_rows(professor_id, decision.course_ratings)
+    if course_rows:
+        cur.executemany(INSERT_COURSE_RATING_SQL, course_rows)
     return professor_id
+
+
+def course_rating_rows(professor_id: int, course_ratings: dict) -> list[tuple]:
+    """One prof_course_ratings row per USC course the reviews were matched to, keyed by the USC code as the
+    catalog writes it ("MUCO 233A"), which is what the engine and the API look up. MUCO233 reviews rate
+    MUCO 233A; a review written "324" rates LAW 324."""
+    rows = []
+    for code, reviews in sorted(course_ratings.items()):
+        quality = [r["qualityRating"] for r in reviews if r.get("qualityRating") is not None]
+        difficulty = [r["difficultyRating"] for r in reviews if r.get("difficultyRating") is not None]
+        if quality:
+            rows.append((professor_id, code, sum(quality) / len(quality),
+                         sum(difficulty) / len(difficulty) if difficulty else None, len(reviews)))
+    return rows
 
 
 def write_decision(cur, name: str, decision: rmp_match.Decision, checked_at) -> str:
@@ -342,7 +360,7 @@ def tripped_breaker(tally: Counter) -> str | None:
 
 def tally_key(decision: rmp_match.Decision) -> str:
     if decision.status == rmp_match.CONFIRMED:
-        return f"confirmed_{decision.kind}"
+        return f"confirmed_{decision.kind}"  # main | sub; the evidence level is counted separately
     if decision.status == rmp_match.NOT_FOUND:
         return "not_found"
     return f"rejected_{decision.kind}"
@@ -356,23 +374,28 @@ def report_entry(name, decision, requests, seconds, previous, outcome):
                                          "numRatings", "avgRating")}
         chosen["reviews"] = len(hit.get("reviews") or [])
         chosen["computed"] = calculate_summary(hit.get("reviews") or [])
-    return {"name": name, "status": decision.status, "kind": decision.kind, "evidence": decision.evidence,
-            "previous": previous, "write": outcome, "chosen": chosen, "candidates": decision.checked,
-            "requests": requests, "seconds": round(seconds, 2)}
+    return {"name": name, "status": decision.status, "kind": decision.kind, "level": decision.level,
+            "evidence": decision.evidence, "previous": previous, "write": outcome, "chosen": chosen,
+            "course_ratings": {code: len(reviews) for code, reviews in decision.course_ratings.items()},
+            "candidates": decision.checked, "requests": requests, "seconds": round(seconds, 2)}
 
 
 def print_summary(tally: Counter, requests: int, seconds: float, dry_run: bool):
     confirmed = tally["confirmed_main"] + tally["confirmed_sub"]
     no_proof = tally[f"rejected_{rmp_match.NO_REVIEWS}"] + tally[f"rejected_{rmp_match.NO_COURSE}"]
-    rejected = no_proof + tally[f"rejected_{rmp_match.NOT_USC}"] + tally[f"rejected_{rmp_match.NAME_DIFFERS}"]
+    rejected = sum(v for k, v in tally.items() if k.startswith("rejected_"))
     looked_up = tally["attempted"]
     print(f"\nProcessing complete{' (dry run: nothing written)' if dry_run else ''}:")
     print(f"  names looked up:      {looked_up}")
     print(f"✅ confirmed:           {confirmed} (main USC {tally['confirmed_main']}, "
           f"sub-school {tally['confirmed_sub']})")
+    print(f"    by evidence:        same course {tally['level_exact']}, split course {tally['level_split']}, "
+          f"bare number {tally['level_number']}, subject only (overall rating only) {tally['level_subject']}")
     print(f"✖ rejected:            {rejected}")
     print(f"    name matches, no proof: {no_proof} (0 reviews {tally[f'rejected_{rmp_match.NO_REVIEWS}']}, "
           f"no review for a course taught here {tally[f'rejected_{rmp_match.NO_COURSE}']})")
+    print(f"    evidence a safeguard didn't accept: {tally[f'rejected_{rmp_match.WEAK}']}")
+    print(f"    ambiguous (two people pass equally): {tally[f'rejected_{rmp_match.AMBIGUOUS}']}")
     print(f"    school not USC:     {tally[f'rejected_{rmp_match.NOT_USC}']}")
     print(f"    no name matches:    {tally[f'rejected_{rmp_match.NAME_DIFFERS}']}")
     print(f"  not found:            {tally['not_found']}")
@@ -423,6 +446,7 @@ def main(argv=None):
         conn.commit()
         print(f"Taught courses for {len(taught)} names, every semester in the database")
 
+    shared = rmp_match.shared_initials(set(taught) | set(names))  # every USC name we hold, all semesters
     cli = RmpCli()
     tally: Counter = Counter()
     entries = []
@@ -433,7 +457,7 @@ def main(argv=None):
             tally["attempted"] += 1
             before, t0 = cli.requests, time.monotonic()
             try:
-                decision = lookup(cli, name, taught.get(name, {}))
+                decision = lookup(cli, name, taught.get(name, {}), shared.get(name, False))
             except Exception as e:  # noqa: BLE001: RmpError, or an answer we can't read; never fatal for the run
                 message = str(e) if isinstance(e, RmpError) else f"unexpected {type(e).__name__}: {e}"
                 tally["error"] += 1
@@ -456,6 +480,8 @@ def main(argv=None):
                         decision = None
                 if decision is not None:
                     tally[tally_key(decision)] += 1
+                    if decision.level:
+                        tally[f"level_{decision.level}"] += 1
                     if outcome == "blanked":
                         tally["blanked"] += 1
                     lost = previous.get(name) == rmp_match.CONFIRMED and decision.status != rmp_match.CONFIRMED

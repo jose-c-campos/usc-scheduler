@@ -304,7 +304,7 @@ def test_the_gate_keeps_albertson_and_blanks_the_borrowed_ratings(pg, run):
     assert float(alb["would_take_again_percent"]) == pytest.approx(200 / 3)
     assert alb["rmp_evidence"] == "name + USC main + course PHIL 317 (20271), +1 more"
     assert alb["reviews"] == ["ARLT100", "CORE102", "PHIL317"]       # the page's reviews replaced the old copies
-    assert alb["per_course"] == {"ARLT100": 1, "CORE102": 1, "PHIL317": 1}
+    assert alb["per_course"] == {"CORE 102": 1, "PHIL 317": 1}        # courses he taught, keyed as USC writes them
     assert alb["rmp_checked_at"] is not None
 
     for name in ("David Arnay", "David Barnhart"):
@@ -332,6 +332,42 @@ def test_the_gate_keeps_albertson_and_blanks_the_borrowed_ratings(pg, run):
     assert (counts["confirmed_main"], counts["rejected_name_differs"], counts["rejected_no_reviews"],
             counts["not_found"], counts["error"], counts["blanked"]) == (1, 2, 1, 1, 1, 4)
     assert sql(pg, "SELECT count(*) FROM professors")[0][0] == 6       # no row created, none deleted
+
+
+def test_a_split_course_and_a_bare_number_get_course_ratings_the_engine_finds(pg, run):
+    """Chris Roze's MUCO233 reviews rate MUCO 233A and 233B; Ben Meiselas's "324" reviews rate LAW 324."""
+    apply_003(pg)
+    for code, name in (("MUCO 233A", "Chris Roze"), ("MUCO 233B", "Chris Roze"), ("LAW 324", "Ben Meiselas")):
+        (course_id,) = sql(pg, "INSERT INTO courses (code, semester) VALUES (%s, '20271') RETURNING id", (code,))[0]
+        sql(pg, "INSERT INTO sections (course_id, section_number, type, instructors) VALUES (%s, %s, 'Lecture', %s)",
+            (course_id, f"{course_id}0", [name]))
+    world = {"search": {"Chris Roze": {MAIN_SCHOOL_ID: [hit("T-ROZE", "Chris", "Roze", n=2)]},
+                        "Ben Meiselas": {MAIN_SCHOOL_ID: [hit("T-MEIS", "Ben", "Meiselas", n=2, department="Law")]}},
+             "reviews": {"T-ROZE": [review("MUCO233", 4), review("MUCO233", 3, date="2024-01-01 00:00:00 +0000 UTC")],
+                         "T-MEIS": [review("324", 5), review("324", 4, date="2024-01-01 00:00:00 +0000 UTC")]}}
+    r = run(world, [], ["Chris Roze", "Ben Meiselas"])(dry_run=False)
+    assert r.code == 0
+    roze, meis = professor(pg, "Chris Roze"), professor(pg, "Ben Meiselas")
+    assert roze["per_course"] == {"MUCO 233A": 2, "MUCO 233B": 2} and meis["per_course"] == {"LAW 324": 2}
+    assert engine_rating(pg, "Chris Roze", "MUCO 233A") == ("course", 3.5)
+    assert engine_rating(pg, "Ben Meiselas", "LAW 324") == ("course", 4.5)
+    assert (r.report["counts"]["level_split"], r.report["counts"]["level_number"]) == (1, 1)
+
+
+def test_subject_only_evidence_gives_the_overall_rating_and_no_course_rating(pg, run):
+    """Peng Shi: reviews for DSO 570, teaches DSO 576. The engine falls back to his overall rating."""
+    apply_003(pg)
+    (course_id,) = sql(pg, "INSERT INTO courses (code, semester) VALUES ('DSO 576', '20271') RETURNING id")[0]
+    sql(pg, "INSERT INTO sections (course_id, section_number, type, instructors) VALUES (%s, '1', 'Lecture', %s)",
+        (course_id, ["Peng Shi"]))
+    world = {"search": {"Peng Shi": {MAIN_SCHOOL_ID: [hit("T-PENG", "Peng", "Shi", n=1, department="Business")]}},
+             "reviews": {"T-PENG": [review("DSO570", 4)]}}
+    r = run(world, [], ["Peng Shi"])(dry_run=False)
+    peng = professor(pg, "Peng Shi")
+    assert (peng["rmp_match"], float(peng["avg_rating"]), peng["per_course"]) == ("confirmed", 4.0, {})
+    assert peng["rmp_evidence"] == "name + USC main + subject DSO (overall rating only)"
+    assert engine_rating(pg, "Peng Shi", "DSO 576") == ("fallback", 4.0)
+    assert r.report["counts"]["level_subject"] == 1
 
 
 def test_a_name_rmp_doesnt_confirm_gets_no_new_row(pg, run):
