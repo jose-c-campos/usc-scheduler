@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import ScheduleFrame from '../components/ScheduleFrame';
 import ProfessorFrame from '../components/ProfessorFrame';
 import api from '../services/api';
+import { fetchProfessorCards, isTba, type ProfessorCard, type ShownSection } from '../lib/professorRatings';
 
 interface SavedSchedule {
   id: number;
@@ -14,10 +15,6 @@ interface SavedSchedule {
   updated_at: string;
 }
 
-// Helper – used by getProfessorsFromSchedule to smooth multiple sections
-const runningAverage = (oldVal: number, newVal: number, n: number) =>
-  (oldVal * (n - 1) + newVal) / n;
-
 const Profile = () => {
   const { user, isAuthenticated, loading } = useAuth();
   const [savedSchedules, setSavedSchedules] = useState<SavedSchedule[]>([]);
@@ -25,7 +22,7 @@ const Profile = () => {
   const [error, setError] = useState<string | null>(null);
   const [expandedScheduleIds, setExpandedScheduleIds] = useState<number[]>([]);
   const [expandingSchedule, setExpandingSchedule] = useState(false);
-  const [professorData, setProfessorData] = useState<Record<number, any[]>>({});
+  const [professorData, setProfessorData] = useState<Record<number, ProfessorCard[]>>({});
   // Selected schedules for comparison (order matters: [left, right])
   const [compareSelection, setCompareSelection] = useState<number[]>([]);
   const leftCompareRef = useRef<HTMLDivElement | null>(null);
@@ -250,142 +247,22 @@ const Profile = () => {
     };
   }, [compareSelection]);
 
-  // Extract professor information from schedule
-  const getProfessorsFromSchedule = async (scheduleData: any) => {
-    if (!scheduleData || !scheduleData.schedules || !scheduleData.schedules.length) {
+  // Extract professor information from schedule. No rating, or a failed
+  // request, shows as such on the card, never as made-up numbers.
+  const getProfessorsFromSchedule = async (scheduleData: any): Promise<ProfessorCard[]> => {
+    const classes = scheduleData?.schedules?.[0]?.classes;
+    if (!Array.isArray(classes)) {
       return [];
     }
 
-    const schedule = scheduleData.schedules[0];
-    const professorMap: Record<string, any> = {};
-    const professorCourseMap = new Map<string, string[]>();
+    const shown: ShownSection[] = classes.flatMap((cls: any) =>
+      (Array.isArray(cls.sections) ? cls.sections : []).map((sec: any) => ({
+        name: String(sec.instructor ?? '').trim(),
+        classCode: cls.classCode || cls.code || ''
+      }))
+    ).filter((s: ShownSection) => !isTba(s.name));
 
-    if (!schedule.classes || !Array.isArray(schedule.classes)) {
-      return [];
-    }
-
-    // First pass: collect all professor names with their associated courses
-    schedule.classes.forEach((cls: any) => {
-      if (!cls.sections || !Array.isArray(cls.sections)) return;
-      
-      cls.sections.forEach((sec: any) => {
-        const name = sec.instructor?.trim();
-        if (!name || name.toLowerCase() === 'tba') return; // ignore TBA
-        
-        if (!professorCourseMap.has(name)) {
-          professorCourseMap.set(name, [cls.classCode || cls.code || ""]);
-        } else if (!professorCourseMap.get(name)?.includes(cls.classCode || cls.code || "")) {
-          professorCourseMap.get(name)?.push(cls.classCode || cls.code || "");
-        }
-      });
-    });
-    
-    // If no professors, return empty array
-    if (professorCourseMap.size === 0) {
-      return [];
-    }
-    
-    try {
-      // Prepare data for API request
-      const professorList = Array.from(professorCourseMap.keys());
-      const courseList: string[] = [];
-      
-      // For each professor, use their first course code
-      professorList.forEach(prof => {
-        const courses = professorCourseMap.get(prof) || [];
-        courseList.push(courses[0] || '');
-      });
-      
-      // Clean professor names for query
-      const cleanedProfessorList = professorList.map(prof => 
-        prof.replace(/[{}"]/g, '').trim()
-      );
-      
-      // Get professor ratings from API
-      const response = await api.get('/api/professor-ratings', {
-        params: {
-          professors: cleanedProfessorList.join(','),
-          courses: courseList.join(',')
-        }
-      });
-
-      // Process the schedule data with API results
-      schedule.classes.forEach((cls: any) => {
-        if (!cls.sections || !Array.isArray(cls.sections)) return;
-        
-        cls.sections.forEach((sec: any) => {
-          const name = sec.instructor?.trim();
-          if (!name || name.toLowerCase() === 'tba') return;
-          
-          // Clean the name to match how it was sent to API
-          const cleanName = name.replace(/[{}"]/g, '').trim();
-          
-          // Try to find in response data with both original and cleaned name
-          const ratings = response.data[name] || response.data[cleanName] || {
-            quality: 3.5,
-            difficulty: 3.0,
-            would_take_again: 70,
-            course_quality: 3.5,
-            course_difficulty: 3.0
-          };
-          
-          if (!professorMap[name]) {
-            professorMap[name] = {
-              name,
-              classCodes: [cls.classCode || cls.code || ""],
-              overallRating: ratings.quality || 3.5,
-              courseRating: ratings.course_quality || ratings.quality || 3.5,
-              difficulty: ratings.difficulty || 3.0,
-              wouldTakeAgain: ratings.would_take_again || 70,
-              _count: 1
-            };
-          } else {
-            const p = professorMap[name];
-            const classCode = cls.classCode || cls.code || "";
-            if (!p.classCodes.includes(classCode)) p.classCodes.push(classCode);
-            p._count += 1;
-            p.overallRating  = runningAverage(p.overallRating,  ratings.quality || 3.5, p._count);
-            p.courseRating   = runningAverage(p.courseRating,   ratings.course_quality || ratings.quality || 3.5, p._count);
-            p.difficulty     = runningAverage(p.difficulty,     ratings.difficulty || 3.0, p._count);
-            p.wouldTakeAgain = runningAverage(p.wouldTakeAgain, ratings.would_take_again || 70, p._count);
-          }
-        });
-      });
-    } catch (error) {
-      console.error("Error fetching professor ratings:", error);
-      
-      // Fallback if API fails - use default values
-      schedule.classes.forEach((cls: any) => {
-        if (!cls.sections || !Array.isArray(cls.sections)) return;
-        
-        cls.sections.forEach((sec: any) => {
-          const name = sec.instructor?.trim();
-          if (!name || name.toLowerCase() === 'tba') return;
-          
-          if (!professorMap[name]) {
-            professorMap[name] = {
-              name,
-              classCodes: [cls.classCode || cls.code || ""],
-              overallRating: 3.5,
-              courseRating: 3.5,
-              difficulty: 3.0,
-              wouldTakeAgain: 70,
-              _count: 1
-            };
-          } else {
-            const p = professorMap[name];
-            const classCode = cls.classCode || cls.code || "";
-            if (!p.classCodes.includes(classCode)) p.classCodes.push(classCode);
-          }
-        });
-      });
-    }
-
-    // Strip the private _count
-    return Object.values(professorMap).map(p => {
-      const { _count, ...rest } = p as any;
-      return rest;
-    });
+    return shown.length ? fetchProfessorCards(shown) : [];
   };
 
   if (loading || !isAuthenticated) {

@@ -2,7 +2,7 @@ import React from 'react';
 
 interface Props {
   label: string;
-  value: number | undefined;
+  value: number | null | undefined;  // none shows "N/A" (the cards hide a missing Would Take instead)
   maxValue: number;
   color: string;
   showAsPercentage?: boolean;

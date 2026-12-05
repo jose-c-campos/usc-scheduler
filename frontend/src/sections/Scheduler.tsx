@@ -9,6 +9,7 @@ import SchedulePreview from '../components/SchedulePreview';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { fetchActiveSemester, formatSemester, useActiveSemester } from '../lib/semester';
+import { isTba, professorCards, ratingsFromEngine, type ShownSection } from '../lib/professorRatings';
 
 /* -------------------------------------------------------------------------- *
  *  Extracted modal component (defined OUTSIDE Scheduler) so it does not get
@@ -124,10 +125,6 @@ const SaveScheduleModal: React.FC<SaveScheduleModalProps> = ({
 type LoadingStage = 'idle' | 'building' | 'scoring' | 'done';
 
 type BuildStats = { total: number; ms: number };
-
-// Helper – used by getProfessorsFromSchedule to smooth multiple sections
-const runningAverage = (oldVal: number, newVal: number, n: number) =>
-  (oldVal * (n - 1) + newVal) / n;
 
 const Scheduler: React.FC = () => {
   /** ───────── State ───────── */
@@ -401,53 +398,19 @@ const Scheduler: React.FC = () => {
     });
   };
 
-  /** ───────── Transform backend JSON → professor cards ───────── */
-  const getProfessorsFromSchedule = (schedule: any) => {
-    const map: Record<string, any> = {};
-
-    schedule.classes.forEach((cls: any) => {
-      cls.sections.forEach((sec: any) => {
-        const name = sec.instructor?.trim();
-        if (!name || name.toLowerCase() === 'tba' || name === 'TBA') return; // Skip TBA instructors
-
-        // make sure rating object exists & provide 0 defaults
-        const r = {
-          quality          : sec.ratings?.quality           ?? 0,
-          difficulty       : sec.ratings?.difficulty        ?? 0,
-          would_take_again : sec.ratings?.would_take_again  ?? 0,
-          course_quality   : sec.ratings?.course_quality    ?? 0,
-          course_difficulty: sec.ratings?.course_difficulty ?? 0
-        };
-
-        if (!map[name]) {
-          map[name] = {
-            name,
-            classCodes: [cls.code],
-            // prefer course‑specific metrics when available (> 0)
-            overallRating : r.quality,
-            courseRating  : r.course_quality   > 0 ? r.course_quality   : r.quality,
-            difficulty    : r.course_difficulty> 0 ? r.course_difficulty: r.difficulty,
-            wouldTakeAgain: r.would_take_again,
-            _count        : 1                        // internal helper
-          };
-        } else {
-          const p = map[name];
-          if (!p.classCodes.includes(cls.code)) p.classCodes.push(cls.code);
-          p._count += 1;
-          p.overallRating  = runningAverage(p.overallRating,  r.quality,           p._count);
-          p.courseRating   = runningAverage(p.courseRating,   r.course_quality>0? r.course_quality: r.quality, p._count);
-          p.difficulty     = runningAverage(p.difficulty,     r.course_difficulty>0? r.course_difficulty: r.difficulty, p._count);
-          p.wouldTakeAgain = runningAverage(p.wouldTakeAgain, r.would_take_again,   p._count);
-        }
-      });
-    });
-
-    // strip the private _count
-    return Object.values(map).map(p => {
-      const { _count, ...rest } = p as any;
-      return rest;
-    });
-  };
+  /** ───────── Transform backend JSON → professor cards ─────────
+   *  The engine puts the ratings on each section; it sends 0 for one it doesn't
+   *  have, which the card shows as such, never as a number (lib/professorRatings.ts). */
+  const getProfessorsFromSchedule = (schedule: any) =>
+    professorCards(
+      schedule.classes.flatMap((cls: any) =>
+        cls.sections.map((sec: any) => ({
+          name: String(sec.instructor ?? '').trim(),
+          classCode: cls.code,
+          ratings: ratingsFromEngine(sec.ratings)
+        }))
+      ).filter((s: ShownSection) => !isTba(s.name))
+    );
 
   /** ───────── Get all class selections from all spots for the preview ───────── */
   const getAllClassSelections = () => {
