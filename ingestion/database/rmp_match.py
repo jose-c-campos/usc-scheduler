@@ -16,7 +16,10 @@ accepted for a USC name only when all three hold; otherwise the name gets no rat
    - subject: only the subject matches ("EE479" for someone teaching EE 631). This confirms the page for the
               overall rating only.
    Exact, split and number evidence also give each matched course its own rating, from the reviews that
-   matched it. A cross-listed USC course ("ACAD 203 (AME 201)") matches under either code.
+   matched it. A cross-listed USC course ("ACAD 203 (AME 201)") matches under either code. A subject written
+   the way USC doesn't counts as the USC subject it stands for, among those this name teaches (the user,
+   2026-12-05): USC's rename (ITP -> TAC, same numbers), a prefix either way (CS -> CSCI, PSYCH -> PSYC), or the
+   same letters reordered (BAUD -> BUAD); never when two subjects fit.
 
 No reviews, or no evidence: no rating. RMP's department text is never evidence. Safeguards the user decides
 on are in `Rules`. When several pages pass, the strongest evidence wins, then the closer name, then the most
@@ -43,6 +46,7 @@ USC_SCHOOLS = {  # RMP school id -> name. Moved from rate_my_prof/src/rmp.ts (sa
 SUB_SCHOOL_IDS = [school_id for school_id in USC_SCHOOLS if school_id != MAIN_SCHOOL_ID]
 MAX_HITS = 10  # only RMP's top 10 results are read (the user, 2026-12-05)
 SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv"})
+SUBJECT_RENAMES = {"ITP": "TAC"}  # USC renamed ITP (Information Technology Program) to TAC and kept the numbers
 
 CONFIRMED, REJECTED, NOT_FOUND = "confirmed", "rejected", "not_found"
 # Why a name got no rating.
@@ -69,10 +73,13 @@ class Rules:
         an initial: the weakest name with the weakest evidence.
     number_needs_consistent_subjects: a review written as a bare number ("308") counts only if the page's other
         reviews either name no subject or include a subject this name teaches.
+    All three kept by the user (2026-12-05). subject_abbreviations is the user's rule (2026-12-05), switchable
+    only for comparisons.
     """
     initial_needs_unique: bool = True
     subject_needs_full_name: bool = True
     number_needs_consistent_subjects: bool = True
+    subject_abbreviations: bool = True
 
 
 DEFAULT_RULES = Rules()
@@ -242,6 +249,19 @@ def parse_usc_code(code: str) -> list[Course]:
     return found
 
 
+def usc_subject_for(written: str, taught_subjects: set[str]) -> str | None:
+    """The subject this name teaches that a review's subject stands for: itself; USC's rename (ITP -> TAC); or an
+    abbreviation or misspelling: a prefix either way (CS -> CSCI, PSYCH -> PSYC) or the same letters reordered
+    (BAUD -> BUAD). None when nothing fits, or when two subjects do (ENG, for someone teaching ENGL and ENGR)."""
+    if written in taught_subjects:
+        return written
+    fits = {SUBJECT_RENAMES[written]} & taught_subjects if written in SUBJECT_RENAMES else set()
+    if len(written) >= 2:
+        fits |= {t for t in taught_subjects if len(t) >= 2 and (t.startswith(written) or written.startswith(t)
+                                                               or sorted(t) == sorted(written))}
+    return fits.pop() if len(fits) == 1 else None
+
+
 def course_level(review: Course, usc: Course) -> str | None:
     """EXACT, SPLIT (letters differ), NUMBER (the review gives no subject), or None."""
     if review.number != usc.number:
@@ -276,15 +296,16 @@ class Evidence:
     level: str | None = None                        # the strongest: EXACT > SPLIT > NUMBER > SUBJECT
     courses: dict = field(default_factory=dict)     # USC code -> {"code", "semesters", "level", "reviews": [...]}
     subjects: list = field(default_factory=list)    # taught subjects some review names (SUBJECT level)
-    review_subjects: set = field(default_factory=set)  # every subject the page's reviews name
+    review_subjects: set = field(default_factory=set)  # every subject the page's reviews name (as USC writes it)
     taught_subjects: set = field(default_factory=set)
+    abbreviations: dict = field(default_factory=dict)  # written -> USC subject ('CS' -> 'CSCI')
 
     def numbers_consistent(self) -> bool:
         """No subject named on the page, or one this name teaches."""
         return not self.review_subjects or bool(self.review_subjects & self.taught_subjects)
 
 
-def evidence(reviews: list[dict], taught: Taught) -> Evidence:
+def evidence(reviews: list[dict], taught: Taught, abbreviations: bool = True) -> Evidence:
     """Match every review against every course this name teaches or taught (module docstring, rule 3)."""
     usc = [(entry, course) for entry in taught.values() for course in parse_usc_code(entry["code"])]
     ev = Evidence(taught_subjects={course.subject for _entry, course in usc})
@@ -293,6 +314,12 @@ def evidence(reviews: list[dict], taught: Taught) -> Evidence:
         parsed = parse_review_class(review.get("class"))
         if not parsed:
             continue
+        abbreviated = False
+        if parsed.subject and abbreviations and parsed.subject not in ev.taught_subjects:
+            meant = usc_subject_for(parsed.subject, ev.taught_subjects)
+            if meant:
+                ev.abbreviations[parsed.subject] = meant
+                parsed, abbreviated = parsed._replace(subject=meant), True
         if parsed.subject:
             ev.review_subjects.add(parsed.subject)
         matched = False
@@ -302,9 +329,10 @@ def evidence(reviews: list[dict], taught: Taught) -> Evidence:
                 continue
             matched = True
             hit = ev.courses.setdefault(entry["code"], {"code": entry["code"], "semesters": entry["semesters"],
-                                                        "level": level, "reviews": []})
+                                                        "level": level, "reviews": [], "abbreviated": False})
             if not any(r is review for r in hit["reviews"]):  # a cross-listed course can match one review twice
                 hit["reviews"].append(review)
+            hit["abbreviated"] |= abbreviated
             if _RANK[level] > _RANK[hit["level"]]:
                 hit["level"] = level
         if not matched and parsed.subject in ev.taught_subjects:
@@ -367,11 +395,12 @@ def _codes(items, limit=4) -> str:
 def _course_phrase(hit: dict) -> str:
     """'course MUCO 233A (20271), from MUCO233 reviews (split course)'."""
     head = f"course {hit['code']} ({hit['semesters'][-1]})"
-    if hit["level"] == EXACT:
+    notes = [{SPLIT: "split course", NUMBER: "no subject written"}.get(hit["level"])]
+    notes = [n for n in notes + ["subject abbreviated" if hit.get("abbreviated") else None] if n]
+    if not notes:
         return head
     written = sorted({course_key(r.get("class")) for r in hit["reviews"]})
-    why = "split course" if hit["level"] == SPLIT else "no subject written"
-    return f"{head}, from {_codes(written, 3)} reviews ({why})"
+    return f"{head}, from {_codes(written, 3)} reviews ({'; '.join(notes)})"
 
 
 def check_hit(usc_name: str, taught: Taught, hit: dict, rules: Rules = DEFAULT_RULES,
@@ -380,7 +409,7 @@ def check_hit(usc_name: str, taught: Taught, hit: dict, rules: Rules = DEFAULT_R
     name = name_level(usc_name, hit.get("firstName"), hit.get("lastName"))
     usc = is_usc(hit)
     reviews = hit.get("reviews")
-    ev = evidence(reviews, taught) if (name and usc and reviews) else Evidence()
+    ev = evidence(reviews, taught, rules.subject_abbreviations) if (name and usc and reviews) else Evidence()
     weak = None
     if not name:
         result = NAME_DIFFERS
@@ -456,7 +485,8 @@ def decide(usc_name: str, taught: Taught, hits: list[dict], rules: Rules = DEFAU
                                                                   -int(x["semesters"][-1]), x["code"]))
             text = _course_phrase(ranked[0]) + (f", +{len(ranked) - 1} more" if len(ranked) > 1 else "")
         else:
-            text = f"subject {_codes(ev.subjects)} (overall rating only)"
+            written = sorted(w for w, meant in ev.abbreviations.items() if meant in ev.subjects)
+            text = f"subject {_codes(ev.subjects)} (overall rating only{'; reviews say ' + _codes(written) if written else ''})"
         evidence_text = f"name{name_note} + {school_label(hit)} + {text}"
         if len(passing) > 1:
             evidence_text += f"; {len(passing)} pages passed, the strongest kept"

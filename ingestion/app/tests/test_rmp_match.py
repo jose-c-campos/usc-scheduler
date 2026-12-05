@@ -144,12 +144,34 @@ def test_a_cross_listed_usc_course_has_both_codes():
     ("AME201", "ACAD 203 (AME 201)", EXACT),
     ("ACAD203", "ACAD 203 (AME 201)", EXACT),
     ("PHIL101", "PHIL 317", SUBJECT),    # the same subject only: the overall rating only
-    ("ENG234", "ENGL 407", None),        # a subject USC doesn't use is not the same subject
+    ("ENG234", "ENGL 407", SUBJECT),     # the user, 2026-12-05: an abbreviated subject counts (Percival Everett)
+    ("CS104", "CSCI 104", EXACT),        # CS for CSCI (3,039 stored reviews)
+    ("BAUD304", "BUAD 304", EXACT),      # a typo: the same letters reordered
+    ("ITP115", "TAC 115", EXACT),        # USC renamed ITP to TAC and kept the numbers
+    ("PSYCH100", "PSYC 100", EXACT),     # USC's subject is a prefix of the written one
+    ("CALC125", "MATH 125", None),       # not an abbreviation of MATH
     ("BUAD304", "WRIT 340", None),
     ("308", "WRIT 340", None),
 ])
 def test_evidence_levels(review_class, usc_code, level):
     assert evidence([review(review_class)], taught((usc_code, "20271"))).level == level
+
+
+def test_an_abbreviation_that_fits_two_subjects_counts_for_neither():
+    assert evidence([review("ENG101")], taught(("ENGL 101", "20271"), ("ENGR 102", "20271"))).level is None
+
+
+def test_abbreviations_can_be_switched_off_for_comparisons():
+    assert evidence([review("CS104")], taught(("CSCI 104", "20271")), abbreviations=False).level is None
+
+
+def test_the_evidence_says_when_a_subject_was_abbreviated():
+    page = hit("T-GOV", "Ramesh", "Govindan", reviews=[review("CS353"), review("555")])
+    d = decide("Ramesh Govindan", taught(("CSCI 353", "20271"), ("CSCI 656", "20263")), [page])
+    assert d.evidence == "name + USC main + course CSCI 353 (20271), from CS353 reviews (subject abbreviated)"
+    everett = hit("T-EV", "Percival", "Everett", reviews=[review("ENG234"), review("ENGGRAD")])
+    d = decide("Percival Everett", taught(("ENGL 407", "20271")), [everett])
+    assert d.evidence == "name + USC main + subject ENGL (overall rating only; reviews say ENG)"
 
 
 def test_taught_index_keeps_every_semester():
