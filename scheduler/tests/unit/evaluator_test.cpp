@@ -318,6 +318,39 @@ TEST(ScheduleEvaluator, CoTaughtSectionsUseEachInstructorsRating) {
     EXPECT_LT(co, evaluator.evaluate_schedule_with_cache(taught_by({"Prof High"}), none, false, ratings));
 }
 
+// The weighted sum (the user's answer 5, 2026-12-05): a schedule where nobody is rated gets
+// 0 professor points, never a made-up rating, but a much better fit to the student's
+// preferences can still put it above a rated one.
+TEST(ScheduleEvaluator, AnUnratedScheduleThatFitsBetterCanRankAboveARatedOne) {
+    const auto section = [](std::vector<std::string> who, const std::string& days, const std::string& start,
+                            const std::string& end) {
+        return one_course({Section("Lecture", {days}, {start, end}, /*location=*/"",
+                                   /*num_registered=*/0, /*num_seats=*/10, std::move(who))});
+    };
+    DatabaseConnection::ProfessorRating low;  // 2.2 + 2.2 + 1 + 0.5 = 5.9 of 20: 11.8 points
+    low.quality = 2.2;
+    low.difficulty = 4.5;
+    low.would_take_again = 20.0;
+    std::map<std::pair<std::string, std::string>, DatabaseConnection::ProfessorRating> ratings;
+    ratings[{"Prof Low", "TEST 101"}] = low;
+    ratings[{"Prof Unknown", "TEST 101"}] = DatabaseConnection::ProfessorRating{};
+    UserPreferences prefs = days_off({"Friday"});
+    prefs.set_time_of_day_preference("morning");
+    ScheduleEvaluator evaluator(/*db=*/nullptr);
+    // Unrated, Monday at 9:00 am: 0 + 20 (no Friday) + 20 (morning) = 40.
+    const double unrated_fit = evaluator.evaluate_schedule_with_cache(
+        section({"Prof Unknown"}, "{Mon}", "9:00 am", "9:50 am"), prefs, false, ratings);
+    // Rated low, Friday at 2:00 pm: 11.8 + 15 + 0 = 26.8.
+    const double rated_misfit = evaluator.evaluate_schedule_with_cache(
+        section({"Prof Low"}, "{Fri}", "2:00 pm", "2:50 pm"), prefs, false, ratings);
+    EXPECT_EQ(unrated_fit, 40.0);
+    EXPECT_GT(unrated_fit, rated_misfit);
+    // With the same fit, the rated professor ranks first.
+    const double rated_fit = evaluator.evaluate_schedule_with_cache(
+        section({"Prof Low"}, "{Mon}", "9:00 am", "9:50 am"), prefs, false, ratings);
+    EXPECT_GT(rated_fit, unrated_fit);
+}
+
 // The number students see is exactly the curve from before Phase 1B, now in one function.
 TEST(DisplayScore, KeepsTheCurveStudentsSee) {
     EXPECT_NEAR(display_score(0), 6.0 + 40.0 / 45.0 * 1.5, 1e-12);  // 7.33: nothing earned

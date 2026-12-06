@@ -134,12 +134,34 @@ double ScheduleEvaluator::professor_bundle(
     return professor_points(sections);
 }
 
+namespace {
+// The parts of professor_value the database has, each 0-5; std::nullopt when unrated.
+std::optional<std::vector<double>> professor_parts(const DatabaseConnection::ProfessorRating& r) {
+    // RMP's qualities and difficulties run 1-5: missing, or a stored 0, is no value.
+    const auto real = [](const std::optional<double>& v) {
+        return v && *v > 0 ? v : std::optional<double>{};
+    };
+    const auto overall = real(r.quality);
+    const auto course = real(r.course_specific_quality);
+    if (!overall && !course) return std::nullopt;                  // unrated
+    std::vector<double> parts;
+    if (overall) parts.push_back(*overall);
+    parts.push_back(course ? *course : *overall);                  // course, else overall
+    if (r.would_take_again) parts.push_back(*r.would_take_again/20.0);  // 0% is an answer
+    if (const auto d = real(r.difficulty))
+        parts.push_back(5.0 - clamp(*d,0.0,5.0));                  // lower is better: invert
+    return parts;
+}
+}  // namespace
+
 std::optional<double> professor_value(const DatabaseConnection::ProfessorRating& r) {
-    if (r.quality<=0 && r.course_specific_quality<=0) return std::nullopt;   // unrated
-    const double course = r.course_specific_quality>0 ? r.course_specific_quality
-                                                      : r.quality;          // fallback
-    /* difficulty is better when low: invert */
-    return r.quality + course + r.would_take_again/20.0 + (5.0 - clamp(r.difficulty,0.0,5.0));
+    // The parts known, scaled to four (Phase 1C): with every part known it's their plain sum,
+    // as before; a missing part no longer counts as its worst (would-take-again 0%) or best
+    // (difficulty 0 inverted to 5) value.
+    const auto parts = professor_parts(r);
+    if (!parts) return std::nullopt;
+    const double sum = std::accumulate(parts->begin(), parts->end(), 0.0);
+    return sum * 4.0 / static_cast<double>(parts->size());
 }
 
 double professor_points(

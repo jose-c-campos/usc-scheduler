@@ -185,10 +185,18 @@ std::vector<std::vector<Section>> DatabaseConnection::find_sections_for_class(
     return result;
 }
 
+namespace {
+// A NUMERIC cell, or std::nullopt for NULL (Phase 1C: never read a missing value as 0).
+std::optional<double> nullable_number(PGresult* res, int row, int col) {
+    if (PQgetisnull(res, row, col)) return std::nullopt;
+    return std::stod(PQgetvalue(res, row, col));
+}
+}  // namespace
+
 DatabaseConnection::ProfessorRating DatabaseConnection::get_professor_ratings(
     const std::string& professor_name, const std::string& course_code) {
         
-        ProfessorRating r{};                      // all fields start at 0
+        ProfessorRating r{};                      // every part unknown
          std::string name = professor_name;    
 
         // One instructor's name, clean since Phase 1C (the section query unquotes the array).
@@ -200,11 +208,11 @@ DatabaseConnection::ProfessorRating DatabaseConnection::get_professor_ratings(
         {
             const char* qry = R"SQL(
             SELECT
-                   COALESCE(pcr.avg_quality,0)      ,
-                   COALESCE(pcr.avg_difficulty,0)   ,
-                   COALESCE(p.would_take_again_percent,0),
-                   COALESCE(p.avg_rating,0)         ,
-                   COALESCE(p.avg_difficulty,0)
+                   pcr.avg_quality              ,
+                   pcr.avg_difficulty           ,
+                   p.would_take_again_percent   ,
+                   p.avg_rating                 ,
+                   p.avg_difficulty
             FROM   professors            p
             JOIN   prof_course_ratings   pcr
                    ON p.id = pcr.professor_id
@@ -223,11 +231,11 @@ DatabaseConnection::ProfessorRating DatabaseConnection::get_professor_ratings(
                                          nullptr, nullptr, 0);
 
             if (PQresultStatus(res)==PGRES_TUPLES_OK && PQntuples(res)==1) {
-                r.course_specific_quality    = std::stod(PQgetvalue(res,0,0));
-                r.course_specific_difficulty = std::stod(PQgetvalue(res,0,1));
-                r.would_take_again           = std::stod(PQgetvalue(res,0,2));
-                r.quality                    = std::stod(PQgetvalue(res,0,3));
-                r.difficulty                 = std::stod(PQgetvalue(res,0,4));
+                r.course_specific_quality    = nullable_number(res,0,0);
+                r.course_specific_difficulty = nullable_number(res,0,1);
+                r.would_take_again           = nullable_number(res,0,2);
+                r.quality                    = nullable_number(res,0,3);
+                r.difficulty                 = nullable_number(res,0,4);
                 PQclear(res);
                 return r;                           // got the best data
             }
@@ -258,7 +266,7 @@ DatabaseConnection::ProfessorRating DatabaseConnection::get_professor_ratings(
             PQclear(res);
         }
 
-        /* 3️⃣  nothing in DB → keep zeros (don’t randomise)  ---------------- */
+        /* 3️⃣  nothing in DB → every part unknown (never a made-up number) -- */
         return r;
     
     // For debugging, output what's being queried

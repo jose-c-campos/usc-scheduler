@@ -12,7 +12,8 @@ Runs the engine against a database holding the frozen fixture
             JSON), every option in the golden set, clean names and days, the three
             log lines the frontend parses, and two runs giving the same answer.
             A search with "expect_first" also checks the ranking: the first schedule
-            must contain those section numbers.
+            must contain those section numbers. And no made-up ratings: a section's
+            ratings are null or real values, never 0 for "none".
 
 Known bugs: an entry or check marked with a known bug is reported as a known
 failure. If it passes, the run fails ("unexpected pass") so the marker comes off
@@ -43,6 +44,7 @@ CONTRACT_LINES = {
 }
 NAME = r'[^{}"\\,\s](?:[^{}"\\,]*[^{}"\\,\s])?'
 CLEAN_NAMES = re.compile(rf"^(?:{NAME}(?:, {NAME})*)?$")
+RATING_PARTS = {"quality", "difficulty", "would_take_again", "course_quality", "course_difficulty"}
 CLEAN_DAYS = re.compile(r"^(?:TBA|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?:, (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun))*)$")
 
 
@@ -245,7 +247,30 @@ def contract_checks(search, runs, golden_by_course):
                 tokens = days.split(", ")
                 if not CLEAN_DAYS.match(days) or len(set(tokens)) != len(tokens):
                     bad_days.append(f"{x['section_number']}: {days!r}")
+    # No made-up ratings (the sprint's Phase 1C): a section's ratings are null (nobody rated, or
+    # TBA) or the five parts, each a real value or null. RMP's ratings and difficulties run 1-5,
+    # so a 0 is a made-up "none"; would-take-again 0% is a real answer. Same for the averages.
+    made_up = []
+    for i, s in enumerate(schedules, 1):
+        for key in ("avgProfRating", "avgDifficulty"):
+            v = s.get(key)
+            if v is not None and not (isinstance(v, (int, float)) and v > 0):
+                made_up.append(f"schedule {i}: {key} {v!r}")
+        for c in s["classes"]:
+            for x in c["sections"]:
+                r = x.get("ratings")
+                if r is None:
+                    continue
+                if not x["instructor"]:
+                    made_up.append(f"{x['section_number']} (TBA): ratings {r}")
+                elif not isinstance(r, dict) or set(r) != RATING_PARTS:
+                    made_up.append(f"{x['section_number']}: ratings {r}")
+                elif any(v is not None and (not isinstance(v, (int, float)) or v < 0
+                                            or (k != "would_take_again" and v == 0))
+                         for k, v in r.items()):
+                    made_up.append(f"{x['section_number']}: ratings {r}")
     first = lambda xs: f"{len(xs)}, e.g. {xs[0]}" if xs else ""
+    checks["no_made_up_ratings"] = Outcome(not made_up, first(sorted(set(made_up))))
     checks["clash_free"] = Outcome(not clash, first(clash))
     checks["golden_options"] = Outcome(not not_golden, first(not_golden))
     checks["clean_names"] = Outcome(not bad_names, first(sorted(set(bad_names))))

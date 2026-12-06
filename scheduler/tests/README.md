@@ -6,7 +6,7 @@ Three layers, all run by the `engine-tests` CI job on every pull request:
 |---|---|---|
 | Unit tests (GoogleTest, no DB) | One course's options (`build_bundles`), the clash rule (`sections_conflict`), professor points, the days-off score, repeatable rankings (ties), the guard rails, time parsing and day bits. Plus one CTest on the binary itself: a `--json` search with no courses returns no schedules | `unit/`, `CMakeLists.txt` |
 | Golden bundles | For 16 real courses, the exact options (lecture + discussion/lab/quiz combinations) the engine offers, with "exclude full sections" on and off | `golden/bundles.json` |
-| Output contract | Real `--json` multi-course searches: the JSON parses, at most 10 schedules, scores descending, no clashes (rechecked from the JSON), every option in the golden set, clean names and days, the three log lines the frontend parses, the same answer twice. **The ranking (since 2026-12-06):** a search with `expect_first` names sections the first schedule must contain, one search per Preferences input | `golden/contract.json` |
+| Output contract | Real `--json` multi-course searches: the JSON parses, at most 10 schedules, scores descending, no clashes (rechecked from the JSON), every option in the golden set, clean names and days, the three log lines the frontend parses, the same answer twice, **no made-up ratings** (since 2026-12-06: a section's `ratings` are `null` or real values, never 0 for "none"; TBA sections `null`). **The ranking (since 2026-12-06):** a search with `expect_first` names sections the first schedule must contain, one search per Preferences input | `golden/contract.json` |
 
 `run_golden.py` runs the last two against a database loaded with the fixture.
 

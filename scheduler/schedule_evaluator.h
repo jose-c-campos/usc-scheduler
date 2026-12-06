@@ -11,9 +11,11 @@
 #include <set>
 #include <iostream>
 
-// One professor's 0-20: overall quality + course quality (the overall one when there's
-// none) + would-take-again (0-100% scaled to 0-5) + (5 - difficulty). std::nullopt when
-// unrated: neither an overall nor a course-specific quality. Pure: no database.
+// One professor's 0-20 from four parts, each 0-5: overall quality; course quality (the
+// overall one when there's none); would-take-again (0-100% scaled to 0-5); 5 - difficulty.
+// A part the database doesn't have is left out and the rest scaled to four (sum x 4 / count;
+// Phase 1C): with every part known, their plain sum. std::nullopt when unrated, i.e.
+// neither an overall nor a course-specific quality. Pure: no database.
 std::optional<double> professor_value(const DatabaseConnection::ProfessorRating& rating);
 
 // The professor part of a schedule's score, 0 to 40, from the ratings looked up for each

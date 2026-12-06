@@ -1,7 +1,10 @@
 #include "scheduler.h"
+#include "bundles.h"
 #include "user_preferences.h"
 #include <iostream>
+#include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <string>
 #include <sstream>
@@ -199,37 +202,106 @@ std::string seat_count_json(int count) {
     return count == Section::kUnknownCount ? "null" : std::to_string(count);
 }
 
+// A section's ratings for the JSON (the sprint's Phase 1C): its rated instructors' parts,
+// each averaged over those who have it (a co-taught section: both). std::nullopt when nobody
+// is rated, or TBA. RMP's qualities and difficulties run 1-5, so 0 means none; would-take-again
+// 0% is a real answer. Never a made-up number: the engine used to send 0s for "none".
+struct SectionRatings {
+    std::optional<double> quality, difficulty, would_take_again, course_quality, course_difficulty;
+};
+
+std::optional<SectionRatings> section_ratings(const std::vector<DatabaseConnection::ProfessorRating>& instructors) {
+    using Rating = DatabaseConnection::ProfessorRating;
+    std::vector<const Rating*> rated;
+    for (const auto& r : instructors)
+        if (professor_value(r)) rated.push_back(&r);
+    if (rated.empty()) return std::nullopt;
+    const auto average = [&](auto part) {
+        double sum = 0;
+        int known = 0;
+        for (const Rating* r : rated)
+            if (const std::optional<double> v = part(*r)) { sum += *v; ++known; }
+        return known ? std::optional<double>(sum / known) : std::nullopt;
+    };
+    const auto real = [](const std::optional<double>& v) {  // a 1-5 value; 0 is none
+        return v && *v > 0 ? v : std::optional<double>{};
+    };
+    SectionRatings out;
+    out.quality = average([&](const Rating& r) { return real(r.quality); });
+    out.difficulty = average([&](const Rating& r) { return real(r.difficulty); });
+    out.would_take_again = average([](const Rating& r) { return r.would_take_again; });
+    out.course_quality = average([&](const Rating& r) { return real(r.course_specific_quality); });
+    out.course_difficulty = average([&](const Rating& r) { return real(r.course_specific_difficulty); });
+    return out;
+}
+
+// A number with two decimals, or null.
+std::string json_number(const std::optional<double>& value) {
+    if (!value) return "null";
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(2) << *value;
+    return out.str();
+}
+
+std::string section_ratings_json(const std::optional<SectionRatings>& ratings) {
+    if (!ratings) return "null";
+    return "{\"quality\":" + json_number(ratings->quality) +
+           ",\"difficulty\":" + json_number(ratings->difficulty) +
+           ",\"would_take_again\":" + json_number(ratings->would_take_again) +
+           ",\"course_quality\":" + json_number(ratings->course_quality) +
+           ",\"course_difficulty\":" + json_number(ratings->course_difficulty) + "}";
+}
+
 void output_schedules_as_json(const std::vector<std::pair<Schedule, double>>& schedules_with_scores,
                              const std::shared_ptr<DatabaseConnection>& db) {
+    // Each instructor's ratings for each course, looked up once for the whole answer.
+    std::map<std::pair<std::string, std::string>, DatabaseConnection::ProfessorRating> lookups;
+    const auto ratings_of = [&](const Section& section, const std::string& class_code)
+            -> std::optional<SectionRatings> {
+        try {
+            std::vector<DatabaseConnection::ProfessorRating> instructors;
+            for (const auto& name : section.get_instructors()) {
+                const auto key = std::make_pair(name, class_code);
+                auto found = lookups.find(key);
+                if (found == lookups.end())
+                    found = lookups.emplace(key, db->get_professor_ratings(name, class_code)).first;
+                instructors.push_back(found->second);
+            }
+            return section_ratings(instructors);
+        } catch (...) {
+            return std::nullopt;  // a failed lookup: no number, rather than a made-up one
+        }
+    };
+
     std::cout << "{\"schedules\":[";
     for (size_t i = 0; i < schedules_with_scores.size(); i++) {
         const auto& [schedule, score] = schedules_with_scores[i];
-        double total_quality = 0.0;
-        double total_difficulty = 0.0;
-        int prof_count = 0;
+        // The schedule's averages over its lecture-like sections with a rating (Phase 1C:
+        // Lecture/Lab and Lecture/Discussion count; null when none is rated, not 0).
+        double total_quality = 0.0, total_difficulty = 0.0;
+        int with_quality = 0, with_difficulty = 0;
         for (const auto& item : schedule) {
             for (const auto& section : item.sections) {
-                if (section.get_section_type() == "Lecture" && !section.get_instructor().empty()) {
-                    auto ratings = db->get_professor_ratings(section.get_instructor(), item.class_code);
-                    if (ratings.quality > 0) {
-                        total_quality += ratings.quality;
-                        total_difficulty += ratings.difficulty;
-                        prof_count++;
-                    }
-                }
+                if (!is_lecture_like(section.get_section_type())) continue;
+                const auto ratings = ratings_of(section, item.class_code);
+                if (!ratings) continue;
+                if (ratings->quality) { total_quality += *ratings->quality; ++with_quality; }
+                if (ratings->difficulty) { total_difficulty += *ratings->difficulty; ++with_difficulty; }
             }
         }
-        double avg_quality = (prof_count > 0) ? (total_quality / prof_count) : 0;
-        double avg_difficulty = (prof_count > 0) ? (total_difficulty / prof_count) : 0;
-        
+        const std::optional<double> avg_quality =
+            with_quality ? std::optional<double>(total_quality / with_quality) : std::nullopt;
+        const std::optional<double> avg_difficulty =
+            with_difficulty ? std::optional<double>(total_difficulty / with_difficulty) : std::nullopt;
+
         // The schedules arrive ranked by their full points (0-100, Phase 1B); students see the
         // same 0-10 number as before, one decimal.
         const double final_score = display_score(score);
         
         std::cout << "{\"id\":" << (i + 1) 
                   << ",\"score\":" << std::fixed << std::setprecision(1) << final_score
-                  << ",\"avgProfRating\":" << std::fixed << std::setprecision(2) << avg_quality
-                  << ",\"avgDifficulty\":" << std::fixed << std::setprecision(2) << avg_difficulty
+                  << ",\"avgProfRating\":" << json_number(avg_quality)
+                  << ",\"avgDifficulty\":" << json_number(avg_difficulty)
                   << ",\"classes\":[";
         const auto& sched_data = schedule;
         std::map<std::string, std::vector<Section>> classes;
@@ -263,23 +335,7 @@ void output_schedules_as_json(const std::vector<std::pair<Schedule, double>>& sc
                           << "\"location\":\"TBA\","
                           << "\"seats_registered\":" << seat_count_json(section.get_num_registered()) << ","
                           << "\"seats_total\":" << seat_count_json(section.get_num_seats()) << ",";
-                std::cout << "\"ratings\":";
-                try {
-                    std::string prof_name = section.get_instructor();
-                    if (!prof_name.empty()) {
-                        auto ratings = db->get_professor_ratings(prof_name, class_code);
-                        std::cout << "{\"quality\":" << ratings.quality << ","
-                                  << "\"difficulty\":" << ratings.difficulty << ","
-                                  << "\"would_take_again\":" << ratings.would_take_again << ","
-                                  << "\"course_quality\":"    << ratings.course_specific_quality   << ',' 
-                                  << "\"course_difficulty\":" << ratings.course_specific_difficulty 
-                                  << "}";
-                    } else {
-                        std::cout << "{\"quality\":0,\"difficulty\":0,\"would_take_again\":0}";
-                    }
-                } catch (...) {
-                    std::cout << "{\"quality\":0,\"difficulty\":0,\"would_take_again\":0}";
-                }
+                std::cout << "\"ratings\":" << section_ratings_json(ratings_of(section, class_code));
                 std::cout << "}";
                 if (j < sections.size() - 1) std::cout << ",";
             }
