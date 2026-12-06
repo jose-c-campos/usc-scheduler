@@ -243,25 +243,29 @@ DatabaseConnection::ProfessorRating DatabaseConnection::get_professor_ratings(
         }
 
         /* 2️⃣  fall back to professor‑wide numbers  -------------------------- */
+        // The same name, case, spaces and punctuation ignored ("T.J. Wong" = "TJ Wong"); the
+        // exact spelling first, then a rated row, then the oldest: the ratings route's rule
+        // (server.js OVERALL_RATING_SQL), so the ranking and the cards agree on who's rated.
+        // Never a substring (Phase 1C): ILIKE '%name%' with no order gave a name inside a
+        // longer one that row's rating ("Instructor 40" took "Instructor 400"'s; on prod,
+        // Hao Ji, Linda Ko, Yi Qi), and would lend a name the RMP cleanse blanked a stranger's.
         {
-            const char* qry =
-                "SELECT avg_rating, avg_difficulty, would_take_again_percent "
-                "FROM professors "
-                "WHERE name ILIKE $1 "
-                "LIMIT 1";
-            std::string n = "%" + name + "%";
-            const char* val[1] = { n.c_str() };
+            const char* qry = R"SQL(
+            SELECT avg_rating, avg_difficulty, would_take_again_percent
+            FROM   professors p
+            WHERE  lower(regexp_replace(p.name, '[^A-Za-z0-9]', '', 'g'))
+                   = lower(regexp_replace($1,   '[^A-Za-z0-9]', '', 'g'))
+            ORDER BY (p.name = $1) DESC, (p.avg_rating IS NOT NULL) DESC, p.id
+            LIMIT 1)SQL";
+            const char* val[1] = { name.c_str() };
 
             PGresult* res = PQexecParams(conn, qry, 1, nullptr, val,
                                         nullptr, nullptr, 0);
 
             if (PQresultStatus(res)==PGRES_TUPLES_OK && PQntuples(res)==1) {
-                if (!PQgetisnull(res,0,0))
-                    r.quality    = std::stod(PQgetvalue(res,0,0));
-                if (!PQgetisnull(res,0,1))
-                    r.difficulty = std::stod(PQgetvalue(res,0,1));
-                if (!PQgetisnull(res,0,2))
-                    r.would_take_again = std::stod(PQgetvalue(res,0,2));
+                r.quality          = nullable_number(res,0,0);
+                r.difficulty       = nullable_number(res,0,1);
+                r.would_take_again = nullable_number(res,0,2);
             }
             PQclear(res);
         }

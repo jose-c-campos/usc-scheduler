@@ -25,6 +25,8 @@ Three layers, all run by the `engine-tests` CI job on every pull request:
 | Labs that overlap their own lecture | BISC 220 |
 | A combined format that still needs a quiz and a lab | CHEM 115B |
 
+**`fixtures/ratings_edge_cases.sql`** (since 2026-12-06, loaded after it): one invented course, TEST 400, whose unrated "Instructor 40" is a substring of a rated "Instructor 400". It pins the exact-name rule for ratings (contract search `exact-name-fallback`).
+
 ## Known bugs
 
 Entries that today's engine gets wrong carry a `known_bug` marker (legend: `bugs` in `golden/bundles.json` and `golden/contract.json`).
@@ -47,7 +49,8 @@ Use throwaway databases only, never production.
 docker run -d --name engine-pg -e POSTGRES_PASSWORD=test -e POSTGRES_DB=usc_sched \
   -p 127.0.0.1:55432:5432 postgres:16
 PGPASSWORD=test psql -h localhost -p 55432 -U postgres -d usc_sched -v ON_ERROR_STOP=1 \
-  -f server/database/migrations/002_scheduling_schema.sql -f scheduler/tests/fixtures/spring2027.sql
+  -f server/database/migrations/002_scheduling_schema.sql -f scheduler/tests/fixtures/spring2027.sql \
+  -f scheduler/tests/fixtures/ratings_edge_cases.sql
 
 cmake -S scheduler -B scheduler/build-test -DCMAKE_BUILD_TYPE=Debug -DENGINE_SANITIZE=ON
 cmake --build scheduler/build-test -j
