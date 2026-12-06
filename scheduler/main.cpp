@@ -222,9 +222,9 @@ void output_schedules_as_json(const std::vector<std::pair<Schedule, double>>& sc
         double avg_quality = (prof_count > 0) ? (total_quality / prof_count) : 0;
         double avg_difficulty = (prof_count > 0) ? (total_difficulty / prof_count) : 0;
         
-        // The score is already normalized to 0-10 range, don't scale it again
-        double final_score = score;
-        final_score = std::min(10.0, final_score);
+        // The schedules arrive ranked by their full points (0-100, Phase 1B); students see the
+        // same 0-10 number as before, one decimal.
+        const double final_score = display_score(score);
         
         std::cout << "{\"id\":" << (i + 1) 
                   << ",\"score\":" << std::fixed << std::setprecision(1) << final_score

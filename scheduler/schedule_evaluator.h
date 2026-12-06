@@ -25,6 +25,12 @@ double professor_points(const std::vector<DatabaseConnection::ProfessorRating>& 
 // common: CHEM 105A's labs have no instructor, so its options often score the same).
 bool ranks_above(double score_a, const Schedule& a, double score_b, const Schedule& b);
 
+// The score students see, 0 to 10, from a schedule's full points (0 to 100): a flat curve
+// that tops out at 10.0 from 60 points. Schedules are ranked by the full points (the sprint's
+// Phase 1B); this only turns them into the number shown. It never decreases, so the list
+// shown is still in descending order.
+double display_score(double raw_points);
+
 class ScheduleEvaluator {
 public:
     explicit ScheduleEvaluator(std::shared_ptr<DatabaseConnection> db);
@@ -34,7 +40,8 @@ public:
                              const UserPreferences& prefs = {},
                              bool verbose = false);
 
-    /* with a shared (thread‑local) professor‑rating cache */
+    /* with a shared (thread‑local) professor‑rating cache. Every evaluate_* returns the full
+       points, 0 to 100 (the ranking key); display_score() gives the number shown. */
     double evaluate_schedule_with_cache(
         const Schedule& sched,
         const UserPreferences& prefs,

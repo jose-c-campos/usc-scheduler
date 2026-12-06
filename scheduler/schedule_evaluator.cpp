@@ -1,5 +1,6 @@
 #include "schedule_evaluator.h"
 #include "time_utils.h"
+#include "bundles.h"
 #include <algorithm>
 #include <bitset>
 #include <iomanip>
@@ -38,6 +39,21 @@ int compare_by_sections(const Schedule& a, const Schedule& b) {
 bool ranks_above(double score_a, const Schedule& a, double score_b, const Schedule& b) {
     if (score_a != score_b) return score_a > score_b;
     return compare_by_sections(a, b) < 0;
+}
+
+double display_score(double raw_points) {
+    // Unchanged since before the sprint: a +40 base so a schedule that earns nothing still
+    // shows about 7, then three straight pieces that meet at 45 and 60 boosted points.
+    const double boosted = raw_points + 40.0;
+    double shown;
+    if (boosted >= 60) {         // 8.5-10.0 (and above, clamped)
+        shown = 8.5 + (boosted - 60) * 1.5 / 40.0;
+    } else if (boosted >= 45) {  // 7.5-8.5
+        shown = 7.5 + (boosted - 45) * 1.0 / 15.0;
+    } else {                     // 6.0-7.5
+        shown = 6.0 + (boosted / 45.0) * 1.5;
+    }
+    return clamp(shown, 0.0, 10.0);
 }
 
 /* ───────────────────────── ctor ───────────────────────── */
@@ -169,18 +185,19 @@ double ScheduleEvaluator::time_bundle(const Schedule& sched,
     const int zones = prefs.get_time_of_day_zones(); // up to two of morning / afternoon / evening
     if (zones==0) return 0;                          // no preference
 
-    auto [earliest,latest] = get_schedule_time_range(sched);
-    if (earliest<0) return 0;
-
-    /* start at 20, subtract 5 for each section whose *start* is in none of the chosen zones */
-    double score = 20.0;
+    /* 20 x the share of sections whose *start* is in a chosen zone (Phase 1B). The old
+       "20 minus 5 per section outside" reached 0 at four sections, so it stopped telling
+       schedules apart. TBA starts count neither way; none known: 0, as before. */
+    int timed = 0, in_your_times = 0;
     for (const auto& it : sched)
         for (const auto& s : it.sections) {
             auto [sh,eh,du] = get_section_time_info(s);
             if (sh<0) continue;                      // TBA: no start time
-            if (!(UserPreferences::time_zone_of(sh) & zones)) score -= 5.0;
+            ++timed;
+            if (UserPreferences::time_zone_of(sh) & zones) ++in_your_times;
         }
-    return std::max(0.0,score);
+    if (timed==0) return 0;
+    return 20.0 * in_your_times / timed;
 }
 
 double ScheduleEvaluator::misc_bundle(const Schedule& sched,
@@ -188,41 +205,43 @@ double ScheduleEvaluator::misc_bundle(const Schedule& sched,
     /* 10 pts lecture‑length, 10 pts lab/disc */
     double score = 0;
 
-    /* lecture length */
+    /* Class Length (Phase 1B; the user's answer 4: minutes per meeting). The average over
+       every lecture-like section (the option builder's test, so Lecture/Lab and
+       Lecture/Discussion count), on a straight line across USC's common lengths:
+       Shorter = 10 x (170 - minutes) / 120 within 0..10, Longer = 10 - Shorter.
+       50 min -> 10 / 0, 80 -> 7.5 / 2.5, 110 -> 5 / 5, 170+ -> 0 / 10. No timed lecture: 0. */
     if (prefs.get_lecture_length_preference()!=0){
-        std::vector<double> durations;
+        std::vector<double> minutes;
         for (const auto& it : sched)
             for (const auto& s : it.sections)
-                if (s.get_section_type()=="Lecture"){
+                if (is_lecture_like(s.get_section_type())){
                     auto [sh,eh,du] = get_section_time_info(s);
-                    if (du>0) durations.push_back(du);
+                    if (du>0) minutes.push_back(std::round(du * 60.0));  // whole minutes
                 }
-        if (!durations.empty()){
-            double avg = std::accumulate(durations.begin(),durations.end(),0.0)
-                         / durations.size();
-            if (prefs.get_lecture_length_preference()<0){     // short‑n‑freq
-                /* map 0‑1.5h → 10 pts, 1.5‑3h → 0 pts */
-                score += clamp(1.5 - avg,0.0,1.5) /1.5 * 10.0;
-            } else {                                          // long‑n‑rare
-                /* 3h+ = 10, 1.5h = 0 */
-                score += clamp(avg - 1.5,0.0,1.5) /1.5 * 10.0;
-            }
+        if (!minutes.empty()){
+            const double avg = std::accumulate(minutes.begin(),minutes.end(),0.0)
+                               / minutes.size();
+            const double shorter = 10.0 * clamp((170.0 - avg) / 120.0, 0.0, 1.0);
+            score += prefs.get_lecture_length_preference()<0 ? shorter : 10.0 - shorter;
         }
     }
 
-    /* lab / discussion avoidance */
-    int bad = 0;
+    /* Section Type: 10 / (1 + the sections of an avoided type), so one fewer is always worth
+       something (Phase 1B; it was max(0, 2 - n) x 5: 0 for every schedule with two or more).
+       By name: a type that isn't lecture-like and contains "Lab" is a lab ("Lab Required"
+       too); Discussion and Quiz are discussions; a combined Lecture/Lab is a lecture. */
     if (prefs.get_avoid_labs() || prefs.get_avoid_discussions()){
+        int avoided = 0;
         for (const auto& it : sched)
             for (const auto& s : it.sections){
-                std::string t = s.get_section_type();
-                bool is_lab = t=="Lab";
-                bool is_disc = t=="Discussion" || t=="Quiz";
+                const std::string t = s.get_section_type();
+                const bool is_lab = !is_lecture_like(t) && t.find("Lab") != std::string::npos;
+                const bool is_disc = t=="Discussion" || t=="Quiz";
                 if ((is_lab && prefs.get_avoid_labs()) ||
-                    (is_disc&& prefs.get_avoid_discussions()))
-                    ++bad;
+                    (is_disc && prefs.get_avoid_discussions()))
+                    ++avoided;
             }
-        score += std::max(0, 2 - bad) * 5.0; // 0,5,10
+        score += 10.0 / (1 + avoided);
     }
 
     return score;
@@ -242,30 +261,14 @@ double ScheduleEvaluator::evaluate_schedule_with_cache(
     parts["times"]     = time_bundle(sched,prefs);
     parts["misc"]      = misc_bundle(sched,prefs);
 
-    double raw = 0;
-    for (auto& [k,v] : parts) raw += v;
-    
-    // Apply a massive base boost to all raw scores to prevent very low scores
-    // The +40 baseline ensures even zero-scored schedules get a respectable score
-    double boosted_raw = raw + 40.0;
-
-    // Maximum-generosity normalization curve - essentially a very flat curve
-    // that keeps all scores between 6.0 and 10.0
-    double normalized = 0;
-    const char* bracket = "";
-    if (boosted_raw >= 60) {  // High scores: 60+ → 8.5-10.0
-        normalized = 8.5 + (boosted_raw - 60) * 1.5 / 40.0;
-        bracket = "High (60+)";
-    } else if (boosted_raw >= 45) {  // Good scores: 45-60 → 7.5-8.5
-        normalized = 7.5 + (boosted_raw - 45) * 1.0 / 15.0;
-        bracket = "Good (45-60)";
-    } else {  // All other scores: 0-45 → 6.0-7.5
-        normalized = 6.0 + (boosted_raw / 45.0) * 1.5;
-        bracket = "Baseline (0-45)";
-    }
-
-    // Ensure we stay in the 0-10 range
-    normalized = clamp(normalized, 0.0, 10.0);
+    double sum = 0;
+    for (auto& [k,v] : parts) sum += v;
+    // Rounded to a millionth of a point, so schedules worth the same tie and fall back to
+    // section-number order (ranks_above). The parts are averages, and equal values can differ
+    // in a double's last digits (23.2 vs 23.200000000000003: Instructor 01 alone, and with
+    // Instructor 33, in the fixture's ACCT 371 + TAC 115). Rounding keeps a strict order for
+    // the sort, which comparing with a tolerance would not.
+    const double raw = std::round(sum * 1e6) / 1e6;
 
     // Per-schedule detail only with --verbose. It used to print 2 lines for every schedule
     // scored, and the API streams each line to the student's browser (about 594,600 lines
@@ -273,23 +276,22 @@ double ScheduleEvaluator::evaluate_schedule_with_cache(
     // interleave.
     if (verbose) {
         std::ostringstream out;
-        out << "Schedule evaluation - Raw score: " << raw
-            << " | Boosted: " << boosted_raw << '\n'
-            << "Score bracket: " << bracket << " → " << normalized << '\n';
         print_score_breakdown(parts, sched, out);
-        out << "TOTAL (0‑100 raw): " << raw << '\n'
+        out << "TOTAL (0-100, ranks the schedules): " << raw << '\n'
             << "RAW BREAKDOWN: professor=" << parts["professor"]
             << ", days=" << parts["days"]
             << ", times=" << parts["times"]
             << ", misc=" << parts["misc"] << '\n'
-            << "NORMALIZED (0-10): " << normalized << '\n'
+            << "SHOWN (0-10): " << display_score(raw) << '\n'
             << "-------------------------------------" << '\n';
         static std::mutex print_mutex;
         std::lock_guard<std::mutex> lock(print_mutex);
         std::cout << out.str() << std::flush;
     }
-    
-    return normalized; // Return normalized score instead of raw
+
+    // The full points rank the schedules (Phase 1B). Ranking by the shown 0-10 number tied
+    // every schedule past 60 points at 10.0; output turns these into it with display_score().
+    return raw;
 }
 
 /* thin wrappers */
