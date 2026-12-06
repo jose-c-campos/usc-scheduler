@@ -11,7 +11,9 @@ jest.mock('nodemailer', () => ({
 
 const util = require('util');
 
-const RESET_LINK = 'https://example.com/reset-password?token=0123456789abcdef';
+// A plainly fake token: a random-looking one trips the repo's secret scan (gitleaks, generic-api-key).
+const RESET_TOKEN = 'the-reset-token';
+const RESET_LINK = `https://example.com/reset-password?token=${RESET_TOKEN}`;
 const SMTP_VARS = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'SMTP_SECURE'];
 const savedEnv = { ...process.env };
 let logged;
@@ -39,7 +41,7 @@ afterEach(() => {
 describe('the reset email preview URL', () => {
   it('is not logged in production, nor is the reset link', async () => {
     await sendResetEmail('production');
-    expect(logged.filter((line) => line.includes('ethereal.email') || line.includes('0123456789abcdef')))
+    expect(logged.filter((line) => line.includes('ethereal.email') || line.includes(RESET_TOKEN)))
       .toEqual([]);
   });
 
