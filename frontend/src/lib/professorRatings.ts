@@ -108,14 +108,10 @@ const PARTS: Part[] = ['overallRating', 'courseRating', 'difficulty', 'wouldTake
 
 /** One card per professor, in order of first appearance. A professor on several
  *  sections (a lecture and its lab, or two courses) gets, per bar, the average
- *  of the sections that have that rating. `courseDifficulty`: the Difficulty bar
- *  shows the course's own difficulty when there is one (the generated results
- *  always have; the preview and saved schedules show the overall one). */
-export const professorCards = (
-  shown: ShownSection[],
-  lookup: RatingsLookup,
-  { courseDifficulty = false } = {},
-): ProfessorCard[] => {
+ *  of the sections that have that rating. The Difficulty bar shows the course's
+ *  own difficulty when there is one, otherwise the professor's overall one, in
+ *  all three views (the user, 2026-12-05). */
+export const professorCards = (shown: ShownSection[], lookup: RatingsLookup): ProfessorCard[] => {
   const cards = new Map<string, {
     classCodes: string[];
     unavailable: boolean;
@@ -141,7 +137,7 @@ export const professorCards = (
     const values: Record<Part, number | null> = {
       overallRating: rating(r.quality),
       courseRating: rating(r.course_quality),
-      difficulty: courseDifficulty ? (rating(r.course_difficulty) ?? rating(r.difficulty)) : rating(r.difficulty),
+      difficulty: rating(r.course_difficulty) ?? rating(r.difficulty),
       wouldTakeAgain: finite(r.would_take_again),  // 0% is a real answer
     };
     for (const part of PARTS) {

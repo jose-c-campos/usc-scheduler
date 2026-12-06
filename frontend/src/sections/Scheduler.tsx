@@ -416,7 +416,7 @@ const Scheduler: React.FC = () => {
     setResultCards(null);
     fetchRatings(shownBySchedule.flat()).then(lookup => {
       if (current) {
-        setResultCards(shownBySchedule.map(shown => professorCards(shown, lookup, { courseDifficulty: true })));
+        setResultCards(shownBySchedule.map(shown => professorCards(shown, lookup)));
       }
     });
     return () => { current = false; };
