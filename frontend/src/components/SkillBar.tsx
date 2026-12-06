@@ -17,12 +17,13 @@ const SkillBar = ({ label, value, maxValue, color, showAsPercentage, missingText
 
   return (
     <div className="text-white">
-      <div className="flex justify-between gap-2 text-[11px] mb-[2px] text-white">
+      {/* In a narrow card the missing text moves under the label, whole */}
+      <div className="flex flex-wrap justify-between gap-x-2 text-[11px] mb-[2px] text-white">
         <span className="whitespace-nowrap">{label}</span>
         {known ? (
-          <span>{showAsPercentage ? `${value.toFixed(0)}%` : value.toFixed(1)}</span>
+          <span className="whitespace-nowrap">{showAsPercentage ? `${value.toFixed(0)}%` : value.toFixed(1)}</span>
         ) : (
-          <span className="text-right text-white/70">{missingText}</span>
+          <span className="ml-auto whitespace-nowrap text-white/70">{missingText}</span>
         )}
       </div>
 

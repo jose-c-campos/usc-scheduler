@@ -135,7 +135,12 @@ const SchedulePreview = ({ classSections, classSelections }: SchedulePreviewProp
       setProfessorData([]);
       return;
     }
-    fetchProfessorCards(shown).then(setProfessorData);
+    // Picking sections quickly sends several requests: keep only the latest answer
+    let current = true;
+    fetchProfessorCards(shown).then(cards => {
+      if (current) setProfessorData(cards);
+    });
+    return () => { current = false; };
   }, [scheduleData]);
 
   // If no sections are selected, show a message
