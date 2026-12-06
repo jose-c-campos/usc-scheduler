@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import ScheduleFrame from '../components/ScheduleFrame';
 import ProfessorFrame from '../components/ProfessorFrame';
 import api from '../services/api';
-import { fetchProfessorCards, isTba, type ProfessorCard, type ShownSection } from '../lib/professorRatings';
+import { fetchProfessorCards, shownSections, type ProfessorCard } from '../lib/professorRatings';
 
 interface SavedSchedule {
   id: number;
@@ -247,21 +247,11 @@ const Profile = () => {
     };
   }, [compareSelection]);
 
-  // Extract professor information from schedule. No rating, or a failed
-  // request, shows as such on the card, never as made-up numbers.
+  // Extract professor information from schedule: a card per professor
+  // (co-taught sections give each their own). No rating, or a failed request,
+  // shows as such on the card, never as made-up numbers.
   const getProfessorsFromSchedule = async (scheduleData: any): Promise<ProfessorCard[]> => {
-    const classes = scheduleData?.schedules?.[0]?.classes;
-    if (!Array.isArray(classes)) {
-      return [];
-    }
-
-    const shown: ShownSection[] = classes.flatMap((cls: any) =>
-      (Array.isArray(cls.sections) ? cls.sections : []).map((sec: any) => ({
-        name: String(sec.instructor ?? '').trim(),
-        classCode: cls.classCode || cls.code || ''
-      }))
-    ).filter((s: ShownSection) => !isTba(s.name));
-
+    const shown = shownSections(scheduleData?.schedules?.[0]?.classes);
     return shown.length ? fetchProfessorCards(shown) : [];
   };
 

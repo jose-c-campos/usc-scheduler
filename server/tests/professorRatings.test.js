@@ -85,7 +85,7 @@ describe('GET /api/professor-ratings: rated professors', () => {
   });
 
   it('gives null for the course parts when the course has no rating of its own', async () => {
-    // The card's Course bar then says "No ratings for this course yet"
+    // The card's Course bar then says "No ratings yet"
     const res = await ratingsFor('Riley Rated', 'REL 125');
     expect(res.body['Riley Rated']).toEqual({
       quality: 4.5, difficulty: 3.1, would_take_again: 80,

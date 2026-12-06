@@ -9,7 +9,7 @@ import SchedulePreview from '../components/SchedulePreview';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { fetchActiveSemester, formatSemester, useActiveSemester } from '../lib/semester';
-import { isTba, professorCards, ratingsFromEngine, type ShownSection } from '../lib/professorRatings';
+import { fetchRatings, professorCards, shownSections, type ProfessorCard } from '../lib/professorRatings';
 
 /* -------------------------------------------------------------------------- *
  *  Extracted modal component (defined OUTSIDE Scheduler) so it does not get
@@ -145,6 +145,8 @@ const Scheduler: React.FC = () => {
   });
 
   const [schedules, setSchedules]       = useState<any[]>([]);
+  // Each generated schedule's professor cards (null while their ratings load)
+  const [resultCards, setResultCards]   = useState<ProfessorCard[][] | null>(null);
   const [showResults, setShowResults]   = useState(false);
   const [error, setError]               = useState('');
   const [loadingStage, setLoadingStage] = useState<LoadingStage>('idle');
@@ -398,19 +400,27 @@ const Scheduler: React.FC = () => {
     });
   };
 
-  /** ───────── Transform backend JSON → professor cards ─────────
-   *  The engine puts the ratings on each section; it sends 0 for one it doesn't
-   *  have, which the card shows as such, never as a number (lib/professorRatings.ts). */
-  const getProfessorsFromSchedule = (schedule: any) =>
-    professorCards(
-      schedule.classes.flatMap((cls: any) =>
-        cls.sections.map((sec: any) => ({
-          name: String(sec.instructor ?? '').trim(),
-          classCode: cls.code,
-          ratings: ratingsFromEngine(sec.ratings)
-        }))
-      ).filter((s: ShownSection) => !isTba(s.name))
-    );
+  /** ───────── Professor cards for the generated results ─────────
+   *  From /api/professor-ratings, like the preview and saved schedules: one
+   *  lookup for every schedule shown. The engine's own `ratings` on each section
+   *  can't do it: it rates a co-taught pair as one name (nobody), and sends 0
+   *  for a rating it doesn't have, even a would-take-again of 0%. Until the
+   *  lookup is back, the cards are empty, never made-up (lib/professorRatings.ts). */
+  useEffect(() => {
+    if (!Array.isArray(schedules) || schedules.length === 0) {
+      setResultCards(null);
+      return;
+    }
+    let current = true;
+    const shownBySchedule = schedules.map(schedule => shownSections(schedule.classes));
+    setResultCards(null);
+    fetchRatings(shownBySchedule.flat()).then(lookup => {
+      if (current) {
+        setResultCards(shownBySchedule.map(shown => professorCards(shown, lookup, { courseDifficulty: true })));
+      }
+    });
+    return () => { current = false; };
+  }, [schedules]);
 
   /** ───────── Get all class selections from all spots for the preview ───────── */
   const getAllClassSelections = () => {
@@ -481,7 +491,7 @@ const Scheduler: React.FC = () => {
               </div>
 
               <div className="space-y-8">
-                {schedules.map(schedule => (
+                {schedules.map((schedule, index) => (
                   <div key={schedule.id} className="bg-white/10 rounded-lg p-4">
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                       {/* score */}
@@ -497,7 +507,7 @@ const Scheduler: React.FC = () => {
 
                       {/* professor cards */}
                       <div className="lg:col-span-4">
-                        <ProfessorFrame professors={getProfessorsFromSchedule(schedule)} />
+                        <ProfessorFrame professors={resultCards?.[index] ?? []} />
                       </div>
                     </div>
                   </div>

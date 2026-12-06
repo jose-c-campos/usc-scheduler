@@ -5,72 +5,63 @@ interface ProfessorFrameProps {
   professors: ProfessorCard[];
 }
 
-// A line of text where a card's bars, or one bar, would be
-const Note = ({ text }: { text: string }) => (
-  <p className="text-[11px] text-white/70">{text}</p>
-);
-
 const ProfessorFrame = ({ professors }: ProfessorFrameProps) => {
   return (
     <div className="bg-white/10 rounded-lg p-2 flex flex-col" style={{ minHeight: '450px' }}>
       <h3 className="text-lg font-medium mb-2 text-white">Professors</h3>
       {/* Grid – remove forced flex growth when few professors to avoid stretch */}
       <div className={`grid grid-cols-1 md:grid-cols-2 gap-2 pr-1 pb-1 overflow-y-auto ${professors.length > 2 ? 'flex-1' : ''}`}>
-        {professors.map((professor) => (
-          <div key={professor.name} className="bg-white/5 rounded p-2 h-auto">
-            {/* Professor name in bigger font */}
-            <div className="font-medium text-base mb-0.5 text-white">
-              {professor.name}
-            </div>
+        {professors.map((professor) => {
+          // Every card lists all four bars; one with no rating says so over an
+          // empty bar, never a made-up number (lib/professorRatings.ts)
+          const missingText = professor.ratingsUnavailable ? 'Ratings unavailable' : 'No ratings yet';
+          return (
+            <div key={professor.name} className="bg-white/5 rounded p-2 h-auto">
+              {/* Professor name in bigger font */}
+              <div className="font-medium text-base mb-0.5 text-white">
+                {professor.name}
+              </div>
 
-            {/* Classes taught in smaller font */}
-            <div className="text-xs text-white/70 mb-2">
-              {professor.classCodes.join(', ')}
-            </div>
+              {/* Classes taught in smaller font */}
+              <div className="text-xs text-white/70 mb-2">
+                {professor.classCodes.join(', ')}
+              </div>
 
-            {/* Compact skill bars, or why there are none: never a made-up number
-                (lib/professorRatings.ts) */}
-            {professor.ratingsUnavailable ? (
-              <Note text="Ratings unavailable" />
-            ) : professor.overallRating === null ? (
-              <Note text="No ratings yet" />
-            ) : (
+              {/* Compact skill bars */}
               <div className="space-y-1">
                 <SkillBar
                   label="Overall"
-                  value={professor.overallRating}
+                  value={professor.ratingsUnavailable ? null : professor.overallRating}
                   maxValue={5}
                   color="bg-white"
+                  missingText={missingText}
                 />
-                {professor.courseRating === null ? (
-                  <Note text="No ratings for this course yet" />
-                ) : (
-                  <SkillBar
-                    label="Course"
-                    value={professor.courseRating}
-                    maxValue={5}
-                    color="bg-white"
-                  />
-                )}
+                <SkillBar
+                  label="Course"
+                  value={professor.ratingsUnavailable ? null : professor.courseRating}
+                  maxValue={5}
+                  color="bg-white"
+                  missingText={missingText}
+                />
                 <SkillBar
                   label="Difficulty"
-                  value={professor.difficulty}
+                  value={professor.ratingsUnavailable ? null : professor.difficulty}
                   maxValue={5}
                   color="bg-white"
+                  missingText={missingText}
                 />
-                {professor.wouldTakeAgain !== null && (
-                  <SkillBar
-                    label="Would Take"
-                    value={professor.wouldTakeAgain}
-                    maxValue={100}
-                    color="bg-white"
-                    showAsPercentage={true}
-                  />
-                )}
+                <SkillBar
+                  label="Would Take"
+                  value={professor.ratingsUnavailable ? null : professor.wouldTakeAgain}
+                  maxValue={100}
+                  color="bg-white"
+                  showAsPercentage={true}
+                  missingText={missingText}
+                />
               </div>
-            )}
-          </div>
-        ))}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

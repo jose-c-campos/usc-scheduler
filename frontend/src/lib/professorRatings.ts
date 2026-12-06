@@ -1,12 +1,9 @@
 // The professor cards' ratings, shared by the three views that draw them: the
-// schedule preview and saved schedules (from /api/professor-ratings) and the
-// generated results (from the engine). Never a made-up number
-// (claude/RMP_FIX_HANDOFF.md, Phase 4): a rating we don't have stays null, and
-// the card says so (ProfessorFrame):
-//   - no overall rating: "No ratings yet" instead of the bars;
-//   - no rating for this course: the Course bar says "No ratings for this course yet";
-//   - no would-take-again: that bar is hidden;
-//   - the ratings request failed: "Ratings unavailable".
+// schedule preview, saved schedules and the generated results. All three read
+// /api/professor-ratings. Never a made-up number (claude/RMP_FIX_HANDOFF.md,
+// Phase 4, as revised by the user on 2026-12-05): every card lists all four
+// bars, and a rating we don't have stays null, so its bar says "No ratings yet"
+// ("Ratings unavailable" if the request failed) over an empty bar (ProfessorFrame).
 import api from '../services/api';
 
 /** One professor's card. null = we have no such rating. */
@@ -20,15 +17,7 @@ export interface ProfessorCard {
   ratingsUnavailable?: boolean;
 }
 
-/** One section's ratings as a card shows them. null = we have none. */
-export interface SectionRatings {
-  overall: number | null;
-  course: number | null;
-  difficulty: number | null;
-  wouldTakeAgain: number | null;
-}
-
-/** A section a card is drawn for: its instructor and its course. */
+/** One professor on one section: a card is drawn for each name, with its course. */
 export interface ShownSection {
   name: string;
   classCode: string;
@@ -44,16 +33,66 @@ interface ApiRating {
 }
 type RatingsResponse = Record<string, ApiRating | null>;
 
-/** The `ratings` the engine puts on each section of a generated schedule. */
-export interface EngineRatings {
-  quality?: number;
-  difficulty?: number;
-  would_take_again?: number;
-  course_quality?: number;
-  course_difficulty?: number;
-}
+/** The API's answer for each (professor, course) shown. */
+export type RatingsLookup = Map<string, ApiRating | null | 'unavailable'>;
+const pairKey = (name: string, classCode: string) => `${name}\u0000${classCode}`;
 
-const NO_RATINGS: SectionRatings = { overall: null, course: null, difficulty: null, wouldTakeAgain: null };
+/** A section's instructor field, one name per professor. A co-taught section
+ *  arrives as one string: "A, B" from the API's section list, and `A","B` from
+ *  the engine (until the engine ranking job). No single instructor name has a
+ *  comma (4,974 USC names checked, 2026-12-05). TBA or blank: no one. */
+export const instructorNames = (raw: unknown): string[] =>
+  String(raw ?? '')
+    .split(',')
+    .map(part => part.replace(/^[\s"{}]+|[\s"{}]+$/g, ''))
+    .filter(name => name !== '' && name.toLowerCase() !== 'tba');
+
+type ClassLike = { code?: string; classCode?: string; sections?: Array<{ instructor?: unknown }> };
+
+/** Every professor on a schedule's sections, each with the section's course. */
+export const shownSections = (classes: unknown): ShownSection[] =>
+  (Array.isArray(classes) ? (classes as ClassLike[]) : []).flatMap(cls => {
+    const classCode = cls.classCode || cls.code || '';
+    return (Array.isArray(cls.sections) ? cls.sections : []).flatMap(sec =>
+      instructorNames(sec.instructor).map(name => ({ name, classCode }))
+    );
+  });
+
+/** Looks up every (professor, course) shown. The API answers once per name and
+ *  pairs names with courses by position, so a professor shown with two courses
+ *  goes in a second request; usually there's one. A failed request marks its
+ *  pairs 'unavailable'. */
+export const fetchRatings = async (shown: ShownSection[]): Promise<RatingsLookup> => {
+  const requests: Array<Map<string, string>> = [];  // name -> course, each name once
+  const asked = new Set<string>();
+  for (const { name, classCode } of shown) {
+    if (asked.has(pairKey(name, classCode))) continue;
+    asked.add(pairKey(name, classCode));
+    let request = requests.find(r => !r.has(name));
+    if (!request) {
+      request = new Map();
+      requests.push(request);
+    }
+    request.set(name, classCode);
+  }
+
+  const lookup: RatingsLookup = new Map();
+  await Promise.all(requests.map(async request => {
+    let response: RatingsResponse | null = null;
+    try {
+      const { data } = await api.get<unknown>('/api/professor-ratings', {
+        params: { professors: [...request.keys()].join(','), courses: [...request.values()].join(',') },
+      });
+      if (data && typeof data === 'object' && !Array.isArray(data)) response = data as RatingsResponse;
+    } catch (error) {
+      console.error('Error fetching professor ratings:', error);
+    }
+    for (const [name, classCode] of request) {
+      lookup.set(pairKey(name, classCode), response ? (response[name] ?? null) : 'unavailable');
+    }
+  }));
+  return lookup;
+};
 
 const finite = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -64,65 +103,18 @@ const rating = (v: unknown): number | null => {
   return n !== null && n > 0 ? n : null;
 };
 
-/** No instructor yet: no card. */
-export const isTba = (name: string) => !name || name.toLowerCase() === 'tba';
-
-/** Co-taught sections arrive as one name, "A, B" (no single instructor name has
- *  a comma). Their cards say "No ratings yet" until the engine ranking job
- *  sends the names apart, and they're never sent to the API: it splits its
- *  list on commas, so a pair would read as two names and shift every later
- *  name's course. */
-const isCoTaught = (name: string) => name.includes(',');
-
-// Names go to the API without braces or quotes, as the engine strips them.
-const cleanName = (name: string) => name.replace(/[{}"]/g, '').trim();
-
-/** The /api/professor-ratings query: each name once, with the first course it's
- *  shown for (the two lists pair by position). null when there's no one to ask about. */
-const ratingsQuery = (shown: ShownSection[]) => {
-  const firstCourse = new Map<string, string>();
-  for (const { name, classCode } of shown) {
-    if (!isCoTaught(name) && !firstCourse.has(name)) firstCourse.set(name, classCode);
-  }
-  if (firstCourse.size === 0) return null;
-  return {
-    professors: [...firstCourse.keys()].map(cleanName).join(','),
-    courses: [...firstCourse.values()].join(','),
-  };
-};
-
-const ratingsFromApi = (response: RatingsResponse, name: string): SectionRatings => {
-  const r = response[name] ?? response[cleanName(name)];
-  if (!r) return NO_RATINGS;
-  return {
-    overall: rating(r.quality),
-    course: rating(r.course_quality),
-    difficulty: rating(r.difficulty),
-    wouldTakeAgain: finite(r.would_take_again),  // 0% is a real answer here
-  };
-};
-
-/** A generated schedule's section ratings, from the engine. It sends 0 for a
- *  rating it doesn't have (null comes with the engine ranking job), and RMP's
- *  lowest rating is 1, so 0 means none. Would-take-again is the exception: 0
- *  is a real answer (every review said no), but the engine also sends 0 when no
- *  review answered, so the card hides the bar rather than show a 0% that may
- *  be made up. The Difficulty bar here has always preferred the course's own. */
-export const ratingsFromEngine = (r: EngineRatings | undefined): SectionRatings => ({
-  overall: rating(r?.quality),
-  course: rating(r?.course_quality),
-  difficulty: rating(r?.course_difficulty) ?? rating(r?.difficulty),
-  wouldTakeAgain: rating(r?.would_take_again),
-});
-
-type Part = keyof SectionRatings;
-const PARTS: Part[] = ['overall', 'course', 'difficulty', 'wouldTakeAgain'];
+type Part = 'overallRating' | 'courseRating' | 'difficulty' | 'wouldTakeAgain';
+const PARTS: Part[] = ['overallRating', 'courseRating', 'difficulty', 'wouldTakeAgain'];
 
 /** One card per professor, in order of first appearance. A professor on several
- *  sections (a lecture and its lab, or two courses) gets, for each part, the
- *  average of the sections that have it; a part none of them has stays null. */
+ *  sections (a lecture and its lab, or two courses) gets, per bar, the average
+ *  of the sections that have that rating. `courseDifficulty`: the Difficulty bar
+ *  shows the course's own difficulty when there is one (the generated results
+ *  always have; the preview and saved schedules show the overall one). */
 export const professorCards = (
-  sections: Array<ShownSection & { ratings: SectionRatings | 'unavailable' }>,
+  shown: ShownSection[],
+  lookup: RatingsLookup,
+  { courseDifficulty = false } = {},
 ): ProfessorCard[] => {
   const cards = new Map<string, {
     classCodes: string[];
@@ -131,26 +123,29 @@ export const professorCards = (
     count: Record<Part, number>;
   }>();
 
-  for (const { name, classCode, ratings } of sections) {
+  for (const { name, classCode } of shown) {
     let card = cards.get(name);
     if (!card) {
-      card = {
-        classCodes: [],
-        unavailable: false,
-        sum: { overall: 0, course: 0, difficulty: 0, wouldTakeAgain: 0 },
-        count: { overall: 0, course: 0, difficulty: 0, wouldTakeAgain: 0 },
-      };
+      const zeros = { overallRating: 0, courseRating: 0, difficulty: 0, wouldTakeAgain: 0 };
+      card = { classCodes: [], unavailable: false, sum: { ...zeros }, count: { ...zeros } };
       cards.set(name, card);
     }
     if (classCode && !card.classCodes.includes(classCode)) card.classCodes.push(classCode);
 
-    if (isCoTaught(name)) continue;  // "No ratings yet", even when the request failed
-    if (ratings === 'unavailable') {
+    const r = lookup.get(pairKey(name, classCode));
+    if (r === undefined || r === 'unavailable') {
       card.unavailable = true;
       continue;
     }
+    if (r === null) continue;  // no rating: every bar says "No ratings yet"
+    const values: Record<Part, number | null> = {
+      overallRating: rating(r.quality),
+      courseRating: rating(r.course_quality),
+      difficulty: courseDifficulty ? (rating(r.course_difficulty) ?? rating(r.difficulty)) : rating(r.difficulty),
+      wouldTakeAgain: finite(r.would_take_again),  // 0% is a real answer
+    };
     for (const part of PARTS) {
-      const value = ratings[part];
+      const value = values[part];
       if (value !== null) {
         card.sum[part] += value;
         card.count[part] += 1;
@@ -163,8 +158,8 @@ export const professorCards = (
     return {
       name,
       classCodes: card.classCodes,
-      overallRating: average('overall'),
-      courseRating: average('course'),
+      overallRating: average('overallRating'),
+      courseRating: average('courseRating'),
       difficulty: average('difficulty'),
       wouldTakeAgain: average('wouldTakeAgain'),
       ratingsUnavailable: card.unavailable,
@@ -172,24 +167,6 @@ export const professorCards = (
   });
 };
 
-/** Cards for the schedule preview and saved schedules: one /api/professor-ratings
- *  request. If it fails, the cards say "Ratings unavailable". */
-export const fetchProfessorCards = async (shown: ShownSection[]): Promise<ProfessorCard[]> => {
-  const query = ratingsQuery(shown);
-  let response: RatingsResponse | 'unavailable' = {};
-  if (query) {
-    try {
-      const { data } = await api.get<unknown>('/api/professor-ratings', { params: query });
-      response = data && typeof data === 'object' && !Array.isArray(data)
-        ? (data as RatingsResponse)
-        : 'unavailable';
-    } catch (error) {
-      console.error('Error fetching professor ratings:', error);
-      response = 'unavailable';
-    }
-  }
-  return professorCards(shown.map(s => ({
-    ...s,
-    ratings: response === 'unavailable' ? 'unavailable' : ratingsFromApi(response, s.name),
-  })));
-};
+/** Cards for one schedule: the schedule preview and saved schedules. */
+export const fetchProfessorCards = async (shown: ShownSection[]): Promise<ProfessorCard[]> =>
+  professorCards(shown, await fetchRatings(shown));

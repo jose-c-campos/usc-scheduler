@@ -272,18 +272,19 @@ app.get('/api/generate-schedules-stream', (req, res) => {
 /* --------------------------------------------------------------------- */
 /*  GET  /api/professor-ratings                                          */
 /* --------------------------------------------------------------------- */
-// The professor cards' ratings (the schedule preview and saved schedules).
-// ?professors=A,B&courses=X,Y pairs each name with the course its card is
-// for, by position.
+// The professor cards' ratings (the schedule preview, saved schedules and the
+// generated results). ?professors=A,B&courses=X,Y pairs each name with the
+// course its card is for, by position; one professor per name (the frontend
+// splits co-taught sections).
 //
 // Per name, never a made-up number (claude/RMP_FIX_HANDOFF.md, Phase 4):
-//   - no rating (no row, or a row the RMP import blanked): null, and the card
-//     says "No ratings yet";
+//   - no rating (no row, or a row the RMP import blanked): null, and every
+//     bar on the card says "No ratings yet";
 //   - rated: { quality, difficulty, would_take_again, course_quality,
-//     course_difficulty }, where a part we don't have is null: course_quality
-//     and course_difficulty unless there's a per-course row for this course
-//     ("No ratings for this course yet"), would_take_again when no review
-//     answered it (the card hides that bar);
+//     course_difficulty }, where a part we don't have is null and its bar says
+//     "No ratings yet": course_quality and course_difficulty unless there's a
+//     per-course row for this course, would_take_again when no review
+//     answered it;
 //   - TBA: skipped, no key.
 // A database error fails the whole request (500): the cards then say
 // "Ratings unavailable".

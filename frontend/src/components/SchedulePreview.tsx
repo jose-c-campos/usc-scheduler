@@ -2,7 +2,7 @@ import { useMemo, useState, useEffect } from 'react';
 import ScheduleFrame from './ScheduleFrame';
 import ProfessorFrame from './ProfessorFrame';
 import type { ClassSectionSelection } from './ClassSpot';
-import { fetchProfessorCards, isTba, type ProfessorCard } from '../lib/professorRatings';
+import { fetchProfessorCards, shownSections, type ProfessorCard } from '../lib/professorRatings';
 
 interface SchedulePreviewProps {
   classSections: Record<string, any>;
@@ -125,12 +125,11 @@ const SchedulePreview = ({ classSections, classSelections }: SchedulePreviewProp
     return classes;
   }, [classSections, classSelections]);
 
-  // Fetch professor ratings whenever schedule data changes. No rating, or a
-  // failed request, shows as such on the card, never as made-up numbers.
+  // Fetch professor ratings whenever schedule data changes: a card per
+  // professor (co-taught sections give each their own). No rating, or a failed
+  // request, shows as such on the card, never as made-up numbers.
   useEffect(() => {
-    const shown = scheduleData.flatMap(cls =>
-      cls.sections.map(sec => ({ name: (sec.instructor ?? '').trim(), classCode: cls.code }))
-    ).filter(s => !isTba(s.name));
+    const shown = shownSections(scheduleData);
 
     if (shown.length === 0) {
       setProfessorData([]);
