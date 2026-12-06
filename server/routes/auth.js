@@ -179,10 +179,7 @@ router.post('/forgot-password', async (req, res) => {
     
   // Set token expiration (15 minutes from now)
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-    
-    console.log('Current time:', new Date());
-    console.log('Expiration time:', expiresAt);
-    
+
     // Delete any existing tokens for this user
     await pool.query(
       'DELETE FROM password_reset_tokens WHERE user_id = $1',
@@ -228,17 +225,13 @@ router.post('/reset-password', async (req, res) => {
   }
   
   try {
-    // Find token in database - not using NOW() to avoid timezone issues
-    const currentTime = new Date().toISOString();
-    console.log('Current time for comparison:', currentTime);
-    
+    // Find token in database - not using NOW() to avoid timezone issues.
+    // Never log the token or its row: it resets the password for 15 minutes.
     const tokenResult = await pool.query(
       'SELECT * FROM password_reset_tokens WHERE token = $1',
       [token]
     );
-    
-    console.log('Token search result:', tokenResult.rows);
-    
+
     if (tokenResult.rows.length === 0) {
       return res.status(400).json({ message: 'Invalid reset token' });
     }
@@ -247,14 +240,8 @@ router.post('/reset-password', async (req, res) => {
     const tokenData = tokenResult.rows[0];
     const expiryTime = new Date(tokenData.expires_at).getTime();
     const currentTimeMs = new Date().getTime();
-    
-    console.log('Token expiry time:', new Date(tokenData.expires_at));
-    console.log('Current time:', new Date());
-    console.log('Expiry timestamp:', expiryTime);
-    console.log('Current timestamp:', currentTimeMs);
-    
+
     if (currentTimeMs > expiryTime) {
-      console.log('Token is expired');
       return res.status(400).json({ message: 'Reset token has expired' });
     }
     

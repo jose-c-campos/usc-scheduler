@@ -63,9 +63,11 @@ async function sendPasswordResetEmail(to, resetLink) {
     `
   });
 
-  // Log preview URL for dev (Ethereal)
+  // Log the Ethereal preview URL in development only. Anyone with that URL can read the email,
+  // reset link included, so in production (no SMTP settings, the Ethereal fallback) it would
+  // put a working password reset into the server log.
   const preview = nodemailer.getTestMessageUrl(info);
-  if (preview) {
+  if (preview && process.env.NODE_ENV !== 'production') {
     console.log('Password reset email preview URL:', preview);
   }
 

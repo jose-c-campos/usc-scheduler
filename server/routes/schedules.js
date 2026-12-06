@@ -22,10 +22,8 @@ if (!process.env.USC_DB_USER || !process.env.USC_DB_PASSWORD) {
 function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1]; // Bearer TOKEN format
-  
-  console.log('Auth header:', authHeader);
-  console.log('Token:', token);
-  
+  // Never log the header or the token: a login token works for 7 days (auth.js).
+
   if (!token) {
     return res.status(401).json({ message: 'Authentication token required' });
   }
@@ -102,14 +100,7 @@ router.post('/', authenticateToken, async (req, res) => {
       const jsonData = typeof schedule_data === 'string' 
         ? JSON.parse(schedule_data) 
         : schedule_data;
-      
-      console.log('Saving schedule with data:', {
-        userId,
-        name,
-        semester,
-        dataType: typeof jsonData
-      });
-      
+
       const { rows } = await pool.query(
         'INSERT INTO user_schedules (user_id, name, semester, schedule_data) VALUES ($1, $2, $3, $4) RETURNING *',
         [userId, name, semester, JSON.stringify(jsonData)]
