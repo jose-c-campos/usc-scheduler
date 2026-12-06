@@ -28,7 +28,7 @@ Rating rated(double quality, double difficulty, double would_take_again,
 const Rating kUnrated{};  // what a lookup that finds nobody returns: all zeros
 
 TEST(ProfessorPoints, NobodyRatedScoresZero) {
-    EXPECT_EQ(professor_points({}), 0.0);
+    EXPECT_EQ(professor_points(std::vector<Rating>{}), 0.0);
     EXPECT_EQ(professor_points({kUnrated}), 0.0);
     EXPECT_EQ(professor_points({kUnrated, kUnrated}), 0.0);
 }
@@ -54,6 +54,32 @@ TEST(ProfessorPoints, RatedProfessorsAreAveragedPartByPart) {
     // overall (2 + 4) / 2 = 3; course 3; would-take-again (40% + 100%) / 2 = 70% = 3.5;
     // 5 - difficulty (4 + 2) / 2 = 2. Sum 11.5, doubled.
     EXPECT_DOUBLE_EQ(professor_points({rated(2.0, 4.0, 40.0), rated(4.0, 2.0, 100.0)}), 23.0);
+}
+
+// ── Co-taught sections (the sprint's Phase 1C) ───────────────────────────────────────────
+using Sections = std::vector<std::vector<Rating>>;
+
+TEST(ProfessorPoints, ACoTaughtSectionScoresBetweenItsInstructors) {
+    const Rating low = rated(3.2, 3.0, 60.0);   // 3.2 + 3.2 + 3 + 2 = 11.4
+    const Rating high = rated(3.7, 3.0, 60.0);  // 12.4
+    const double co = professor_points(Sections{{low, high}});
+    EXPECT_GT(co, professor_points({low}));
+    EXPECT_LT(co, professor_points({high}));
+    EXPECT_DOUBLE_EQ(co, 23.8);  // (11.4 + 12.4) / 2, doubled
+}
+
+TEST(ProfessorPoints, ACoTaughtSectionCountsOnce) {
+    // a (14) and b (10) teach one section, c (16) another: (12 + 16) / 2 = 14, doubled.
+    // As three separate entries it would be (14 + 10 + 16) / 3 = 13.3.
+    const Rating a = rated(4.0, 3.0, 80.0), b = rated(2.0, 3.0, 80.0), c = rated(5.0, 3.0, 80.0);
+    EXPECT_DOUBLE_EQ(professor_points(Sections{{a, b}, {c}}), 28.0);
+}
+
+TEST(ProfessorPoints, ACoTaughtSectionUsesItsRatedInstructors) {
+    const Rating a = rated(4.0, 3.0, 80.0);  // 14
+    EXPECT_DOUBLE_EQ(professor_points(Sections{{a, kUnrated}}), 28.0);
+    EXPECT_DOUBLE_EQ(professor_points(Sections{{kUnrated, kUnrated}, {a}}), 28.0);  // left out
+    EXPECT_EQ(professor_points(Sections{{kUnrated, kUnrated}}), 0.0);  // never a made-up number
 }
 
 TEST(ProfessorPoints, StaysWithinZeroToForty) {

@@ -4,64 +4,46 @@
 #include <sstream>
 #include <algorithm>
 
-Section::Section(std::string sectionType, 
+std::vector<std::string> split_list(const std::string& text, char sep) {
+    std::vector<std::string> parts;
+    std::string part;
+    std::istringstream in(text);
+    while (std::getline(in, part, sep)) {
+        const auto first = part.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) continue;  // blank
+        parts.push_back(part.substr(first, part.find_last_not_of(" \t\r\n") - first + 1));
+    }
+    return parts;
+}
+
+Section::Section(std::string sectionType,
                  std::vector<std::string> meeting_days,
                  std::pair<std::string, std::string> meeting_times,
-                 std::string location, 
-                 int num_registered, 
+                 std::string location,
+                 int num_registered,
                  int num_seats,
-                 std::string instructor,
+                 std::vector<std::string> instructors,
                  std::string section_number,
                  std::string link_letter)
     : sectionType(sectionType),
-      meeting_days(meeting_days),
       meeting_times(meeting_times),
       location(location),
       num_registered(num_registered),
       num_seats(num_seats),
-      instructor(instructor),
       section_number(section_number),
       link_letter(link_letter) {
-    
-    // Process the meeting days
-    for (const auto& day_string : meeting_days) {
-        // Check if this is a comma-separated list of days
-        std::string day = day_string;
-        
-        // Remove any curly braces
-        day.erase(std::remove(day.begin(), day.end(), '{'), day.end());
-        day.erase(std::remove(day.begin(), day.end(), '}'), day.end());
-        
-        // If there are commas, split into individual days
-        size_t pos = 0;
-        std::string token;
-        std::string delimiter = ",";
-        
-        if (day.find(delimiter) != std::string::npos) {
-            // String contains commas, split it
-            while ((pos = day.find(delimiter)) != std::string::npos) {
-                token = day.substr(0, pos);
-                /* --- trim token --- */
-                token.erase(0, token.find_first_not_of(" \t\r\n"));
-                token.erase(token.find_last_not_of(" \t\r\n") + 1);
-
-                if (!token.empty()) {
-                    this->meeting_days.push_back(token);
-                }
-                day.erase(0, pos + delimiter.length());
-            }
-            // Add the last part
-            if (!day.empty()) {
-                this->meeting_days.push_back(day);
-            }
-        } else {
-            // No commas, add as is
-            if (!day.empty()) {
-                this->meeting_days.push_back(day);
-            }
-        }
+    // Days once each, parsed: "{Mon,Wed}" (the database's array text) or "Mon,Wed" become
+    // Mon, Wed. Until the sprint's Phase 1C the raw token was kept next to them, and the
+    // JSON read "{Mon,Wed}, Mon, Wed".
+    for (std::string token : meeting_days) {
+        token.erase(std::remove(token.begin(), token.end(), '{'), token.end());
+        token.erase(std::remove(token.begin(), token.end(), '}'), token.end());
+        for (auto& day : split_list(token, ',')) this->meeting_days.push_back(std::move(day));
     }
     day_bits = day_bits_from_names(this->meeting_days);
+    for (const auto& name : instructors) {
+        for (auto& clean : split_list(name, '\x1f')) this->instructors.push_back(std::move(clean));
+    }
 }
 
 // Replaces Section::conflicts_with, which nothing called and which compared day names
@@ -95,8 +77,8 @@ std::string Section::to_string() const {
     ss << " " << meeting_times.first << "-" << meeting_times.second;
     
     // Add instructor if available
-    if (!instructor.empty()) {
-        ss << ", " << instructor;
+    if (!instructors.empty()) {
+        ss << ", " << get_instructor();
     } else {
         ss << ", None";
     }
@@ -144,7 +126,16 @@ int Section::get_num_seats() const {
 }
 
 std::string Section::get_instructor() const {
-    return instructor;
+    std::string joined;
+    for (const auto& name : instructors) {
+        if (!joined.empty()) joined += ", ";
+        joined += name;
+    }
+    return joined;
+}
+
+const std::vector<std::string>& Section::get_instructors() const {
+    return instructors;
 }
 
 std::string Section::get_section_number() const {

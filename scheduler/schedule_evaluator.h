@@ -7,16 +7,24 @@
 #include <string>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <iostream>
 
-// The professor part of a schedule's score, 0 to 40, from the ratings looked up for its
-// sections' instructors (one entry per section that has an instructor). Pure: no database.
-// - An entry with neither an overall nor a course-specific quality is unrated and left out.
-// - The rest are averaged part by part: overall quality; course quality (the overall one
-//   when there's none); would-take-again, 0-100% scaled to 0-5; and difficulty, inverted as
-//   5 minus it. The four averages are summed (0-20), then doubled.
-// - No rated entry: 0.
+// One professor's 0-20: overall quality + course quality (the overall one when there's
+// none) + would-take-again (0-100% scaled to 0-5) + (5 - difficulty). std::nullopt when
+// unrated: neither an overall nor a course-specific quality. Pure: no database.
+std::optional<double> professor_value(const DatabaseConnection::ProfessorRating& rating);
+
+// The professor part of a schedule's score, 0 to 40, from the ratings looked up for each
+// section's instructors (one inner list per section that has any). Pure: no database.
+// - A section counts once, at the average of its rated instructors (a co-taught section:
+//   both; Phase 1C). A section with nobody rated is left out, never given a number.
+// - The sections' 0-20 values are averaged, then doubled. No rated section: 0.
+// With every part known this equals the old part-by-part average.
+double professor_points(
+    const std::vector<std::vector<DatabaseConnection::ProfessorRating>>& sections);
+// The same, for one professor per section (one rating each).
 double professor_points(const std::vector<DatabaseConnection::ProfessorRating>& ratings);
 
 // Whether schedule a ranks above schedule b: the higher score first; on equal scores, the one

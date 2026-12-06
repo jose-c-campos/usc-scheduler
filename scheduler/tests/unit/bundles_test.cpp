@@ -26,7 +26,7 @@ Section make(std::string type, std::string number, std::string letter = "",
              std::vector<std::string> days = {},
              std::string start = "", std::string end = "") {
     return Section(std::move(type), std::move(days), {std::move(start), std::move(end)},
-                   /*location=*/"", registered, seats, /*instructor=*/"",
+                   /*location=*/"", registered, seats, /*instructors=*/{},
                    std::move(number), std::move(letter));
 }
 

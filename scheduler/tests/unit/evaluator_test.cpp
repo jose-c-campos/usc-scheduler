@@ -237,7 +237,7 @@ TEST(ScheduleEvaluator, SectionTypeJudgesTypesByName) {
 TEST(ScheduleEvaluator, SchedulesRankByTheirFullPoints) {
     const auto taught_by = [](const std::string& who) {
         return one_course({Section("Lecture", {"{Mon}"}, {"9:00 am", "9:50 am"}, /*location=*/"",
-                                   /*num_registered=*/0, /*num_seats=*/10, who)});
+                                   /*num_registered=*/0, /*num_seats=*/10, {who})});
     };
     DatabaseConnection::ProfessorRating forty;  // 5 + 5 + 100%/20 + (5 - 0) = 20, x 2
     forty.quality = 5.0;
@@ -267,7 +267,7 @@ TEST(ScheduleEvaluator, SchedulesRankByTheirFullPoints) {
 TEST(ScheduleEvaluator, EqualPointsTieWhateverTheArithmetic) {
     const auto by = [](const std::string& who, const std::string& type) {
         return Section(type, {"{Tue,Thu}"}, {"10:00 am", "11:50 am"}, /*location=*/"",
-                       /*num_registered=*/0, /*num_seats=*/10, who);
+                       /*num_registered=*/0, /*num_seats=*/10, {who});
     };
     DatabaseConnection::ProfessorRating i01;  // 3.4 + 3.4 + 58%/20 + (5 - 3.1) = 11.6
     i01.quality = 3.4;
@@ -290,6 +290,32 @@ TEST(ScheduleEvaluator, EqualPointsTieWhateverTheArithmetic) {
                     by("Instructor 33", "Lecture/Lab")}), none, false, ratings);
     EXPECT_EQ(alone, with_33);
     EXPECT_NEAR(alone, 23.2, 1e-9);
+}
+
+// ── Phase 1C: professors ──────────────────────────────────────────────────────────────────
+
+// A co-taught section is looked up one instructor at a time. It used to be looked up as one
+// joined name, which nobody has, so BUAD 311's co-taught lectures ranked as unrated.
+TEST(ScheduleEvaluator, CoTaughtSectionsUseEachInstructorsRating) {
+    const auto taught_by = [](std::vector<std::string> who) {
+        return one_course({Section("Lecture", {"{Mon}"}, {"9:00 am", "9:50 am"}, /*location=*/"",
+                                   /*num_registered=*/0, /*num_seats=*/10, std::move(who))});
+    };
+    DatabaseConnection::ProfessorRating low;   // 3.2 + 3.2 + 3 + 2 = 11.4
+    low.quality = 3.2;
+    low.difficulty = 3.0;
+    low.would_take_again = 60.0;
+    DatabaseConnection::ProfessorRating high = low;  // 12.4
+    high.quality = 3.7;
+    std::map<std::pair<std::string, std::string>, DatabaseConnection::ProfessorRating> ratings;
+    ratings[{"Prof Low", "TEST 101"}] = low;
+    ratings[{"Prof High", "TEST 101"}] = high;
+    ScheduleEvaluator evaluator(/*db=*/nullptr);
+    const UserPreferences none;
+    const double co = evaluator.evaluate_schedule_with_cache(taught_by({"Prof Low", "Prof High"}), none, false, ratings);
+    EXPECT_NEAR(co, 23.8, 1e-9);  // between 22.8 and 24.8, not unrated (0)
+    EXPECT_GT(co, evaluator.evaluate_schedule_with_cache(taught_by({"Prof Low"}), none, false, ratings));
+    EXPECT_LT(co, evaluator.evaluate_schedule_with_cache(taught_by({"Prof High"}), none, false, ratings));
 }
 
 // The number students see is exactly the curve from before Phase 1B, now in one function.

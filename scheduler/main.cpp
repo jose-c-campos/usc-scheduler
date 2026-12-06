@@ -245,17 +245,8 @@ void output_schedules_as_json(const std::vector<std::pair<Schedule, double>>& sc
             std::cout << "{\"code\":\"" << class_code << "\",\"sections\":[";
             for (size_t j = 0; j < sections.size(); j++) {
                 const auto& section = sections[j];
-                std::string instructor = section.get_instructor();
-                if (instructor.size() > 2 && instructor.front() == '{' && instructor.back() == '}') {
-                    instructor = instructor.substr(1, instructor.size() - 2);
-                    if (instructor.size() > 2 && instructor.front() == '"' && instructor.back() == '"') {
-                        instructor = instructor.substr(1, instructor.size() - 2);
-                    }
-                    instructor.erase(std::remove(instructor.begin(), instructor.end(), '\\'), instructor.end());
-                }
-                if (instructor.empty() || instructor == "{}" || instructor == "\"{}\"") {
-                    instructor = "";
-                }
+                // "A, B" for a co-taught section, "" when TBA (the frontend shows "TBA").
+                const std::string instructor = section.get_instructor();
                 std::string formattedDays = join_strings(section.get_meeting_days(), ", ");
                 if (formattedDays.empty()) formattedDays = "TBA";
                 std::string timeDisplay;

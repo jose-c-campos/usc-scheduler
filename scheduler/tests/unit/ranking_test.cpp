@@ -17,7 +17,7 @@
 namespace {
 
 Section numbered(std::string number) {
-    return Section("Lecture", {"{Mon}"}, {"9:00 am", "9:50 am"}, "", 0, 10, "", std::move(number));
+    return Section("Lecture", {"{Mon}"}, {"9:00 am", "9:50 am"}, "", 0, 10, /*instructors=*/{}, std::move(number));
 }
 
 // One item per {class code, section numbers}. Each distinct option of a course gets its own

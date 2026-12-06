@@ -92,9 +92,14 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
     // bundle_key is USC's link letter, which says which sections pair (bundles.h). The
     // scraper's parent link (parent_section_id) can name only one lecture, so pairing
     // doesn't use it any more.
-    const char* query = "SELECT s.type, s.days_of_week, s.start_time, s.end_time, "
+    // The two arrays come as plain lists, so Postgres does the unquoting (Phase 1C): the
+    // days joined with ',', the instructors with the unit separator '\x1f', which no name
+    // contains (0 of 9,750 Spring 2027 sections hold a comma, brace, quote or control
+    // character). Read as array text, co-taught names came out as A","B.
+    const char* query = "SELECT s.type, array_to_string(s.days_of_week, ','), s.start_time, s.end_time, "
                        "s.location, s.num_students_enrolled, s.num_seats, "
-                       "s.instructors, s.section_number, NULLIF(s.bundle_key, '') AS link_letter "
+                       "array_to_string(s.instructors, E'\\x1f'), s.section_number, "
+                       "NULLIF(s.bundle_key, '') AS link_letter "
                        "FROM sections s "
                        "JOIN courses c ON s.course_id = c.id "
                        "WHERE c.code = $1 AND c.semester = $2";
@@ -138,26 +143,19 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
                                                    : std::stoi(PQgetvalue(result, i, 5));
         int seats = PQgetisnull(result, i, 6) ? Section::kUnknownCount
                                               : std::stoi(PQgetvalue(result, i, 6));
-        std::string instructor = PQgetvalue(result, i, 7);
+        // NULL (no array) reads as "": no instructors (TBA), no days.
+        std::vector<std::string> instructors = split_list(PQgetvalue(result, i, 7), '\x1f');
         std::string section_number = PQgetvalue(result, i, 8);
         std::string link_letter = PQgetisnull(result, i, 9) ? "" : PQgetvalue(result, i, 9);
-        
-        // Parse meeting days
-        std::vector<std::string> meeting_days;
-        std::istringstream iss(meeting_days_str);
-        std::string day;
-        while (iss >> day) {
-            meeting_days.push_back(day);
-        }
-        
+
         sections.emplace_back(
             section_type,
-            meeting_days,
+            split_list(meeting_days_str, ','),
             std::make_pair(start_time, end_time),
             location,
             registered,
             seats,
-            instructor,
+            std::move(instructors),
             section_number,
             link_letter
         );
@@ -193,10 +191,7 @@ DatabaseConnection::ProfessorRating DatabaseConnection::get_professor_ratings(
         ProfessorRating r{};                      // all fields start at 0
          std::string name = professor_name;    
 
-        /* strip curls / quotes that sometimes arrive from the section record */
-        name.erase(std::remove_if(name.begin(), name.end(),
-                                [](char c){return c=='{'||c=='}'||c=='\"';}),
-                name.end());
+        // One instructor's name, clean since Phase 1C (the section query unquotes the array).
         if (name.empty()) return r;               // nothing to look up
 
         check_connection();

@@ -120,46 +120,50 @@ double ScheduleEvaluator::professor_bundle(
         return r;
     };
 
-    std::vector<DatabaseConnection::ProfessorRating> ratings;
+    // Each instructor looked up on their own (Phase 1C): a co-taught section used to be
+    // looked up as one joined name, found nobody, and counted as unrated.
+    std::vector<std::vector<DatabaseConnection::ProfessorRating>> sections;
     for (const auto& it : sched)
         for (const auto& s : it.sections) {
-            std::string prof = s.get_instructor();
-            if (prof.empty() || prof=="{}" || prof=="TBA") continue;
-            prof.erase(std::remove_if(prof.begin(),prof.end(),
-                                      [](char c){return c=='{'||c=='}'||c=='\"';}),prof.end());
-            ratings.push_back(pull_rating(prof,it.class_code));
+            if (s.get_instructors().empty()) continue;   // TBA
+            std::vector<DatabaseConnection::ProfessorRating> instructors;
+            for (const auto& name : s.get_instructors())
+                instructors.push_back(pull_rating(name,it.class_code));
+            sections.push_back(std::move(instructors));
         }
-    return professor_points(ratings);
+    return professor_points(sections);
+}
+
+std::optional<double> professor_value(const DatabaseConnection::ProfessorRating& r) {
+    if (r.quality<=0 && r.course_specific_quality<=0) return std::nullopt;   // unrated
+    const double course = r.course_specific_quality>0 ? r.course_specific_quality
+                                                      : r.quality;          // fallback
+    /* difficulty is better when low: invert */
+    return r.quality + course + r.would_take_again/20.0 + (5.0 - clamp(r.difficulty,0.0,5.0));
+}
+
+double professor_points(
+        const std::vector<std::vector<DatabaseConnection::ProfessorRating>>& sections) {
+    double sum = 0;
+    int rated_sections = 0;
+    for (const auto& instructors : sections) {
+        double section_sum = 0;
+        int rated = 0;
+        for (const auto& r : instructors)
+            if (const auto value = professor_value(r)) { section_sum += *value; ++rated; }
+        if (rated==0) continue;              // nobody rated: left out, never a number
+        sum += section_sum / rated;          // a co-taught section counts once
+        ++rated_sections;
+    }
+    if (rated_sections==0) return 0;
+    /* bundle weight = 40: the 0-20 average, doubled */
+    return 2.0 * sum / rated_sections;
 }
 
 double professor_points(const std::vector<DatabaseConnection::ProfessorRating>& ratings) {
-    double sum_overall=0, sum_course=0, sum_wta=0, sum_diff=0;
-    int cnt = 0;
-
-    for (const auto& r : ratings) {
-        if (r.quality<=0 && r.course_specific_quality<=0) continue;   // unrated
-
-        sum_overall += r.quality;
-        sum_course  += (r.course_specific_quality>0 ? r.course_specific_quality
-                                                    : r.quality);   // fallback
-        sum_wta     += r.would_take_again/20.0;       // 0‑5
-        sum_diff    += r.difficulty;
-        ++cnt;
-    }
-
-    if (cnt==0) return 0;
-
-    double avg_overall = sum_overall/cnt;
-    double avg_course  = sum_course /cnt;
-    double avg_wta     = sum_wta    /cnt;
-    double avg_diff    = sum_diff   /cnt;
-
-    /* difficulty is better when low – invert */
-    double inv_diff = 5.0 - clamp(avg_diff,0.0,5.0);
-
-    /* bundle weight = 40 → multiply by 2 to stretch 0‑20 → 0‑40 */
-    double raw20 = avg_overall + avg_course + avg_wta + inv_diff; // 0‑20
-    return raw20 * 2.0;                                           // 0‑40
+    std::vector<std::vector<DatabaseConnection::ProfessorRating>> sections;
+    for (const auto& r : ratings) sections.push_back({r});
+    return professor_points(sections);
 }
 
 double ScheduleEvaluator::day_bundle(const Schedule& sched,
@@ -414,12 +418,8 @@ std::vector<Schedule> ScheduleEvaluator::diversify_schedules(
     for (const auto& schedule : diverse_schedules) {
         for (const auto& item : schedule) {
             for (const auto& section : item.sections) {
-                std::string prof = section.get_instructor();
-                if (!prof.empty() && prof != "TBA" && prof != "{}") {
-                    prof.erase(std::remove_if(prof.begin(), prof.end(),
-                        [](char c){return c=='{'||c=='}'||c=='\"';}), prof.end());
-                    professor_frequency[prof]++;
-                }
+                const std::string prof = section.get_instructor();  // "A, B", or "" when TBA
+                if (!prof.empty()) professor_frequency[prof]++;
             }
         }
     }
@@ -479,11 +479,8 @@ std::vector<Schedule> ScheduleEvaluator::diversify_schedules(
             float professor_diversity_bonus = 0.0f;
             for (const auto& item : candidate) {
                 for (const auto& section : item.sections) {
-                    std::string prof = section.get_instructor();
-                    if (!prof.empty() && prof != "TBA" && prof != "{}") {
-                        prof.erase(std::remove_if(prof.begin(), prof.end(),
-                            [](char c){return c=='{'||c=='}'||c=='\"';}), prof.end());
-                        
+                    const std::string prof = section.get_instructor();
+                    if (!prof.empty()) {
                         // Lower frequency means more diversity bonus
                         if (professor_frequency.count(prof) > 0) {
                             professor_diversity_bonus += 0.1f / (professor_frequency[prof] + 1);
@@ -510,12 +507,8 @@ std::vector<Schedule> ScheduleEvaluator::diversify_schedules(
             // Update professor frequency for the newly added schedule
             for (const auto& item : sorted_schedules[best_idx].first) {
                 for (const auto& section : item.sections) {
-                    std::string prof = section.get_instructor();
-                    if (!prof.empty() && prof != "TBA" && prof != "{}") {
-                        prof.erase(std::remove_if(prof.begin(), prof.end(),
-                            [](char c){return c=='{'||c=='}'||c=='\"';}), prof.end());
-                        professor_frequency[prof]++;
-                    }
+                    const std::string prof = section.get_instructor();
+                    if (!prof.empty()) professor_frequency[prof]++;
                 }
             }
         } else {

@@ -47,7 +47,7 @@ TEST(WaitAllThenRethrow, ReturnsWhenEveryTaskSucceeds) {
 
 // No meeting time (TBA), so these sections never clash: the tests here are about seats.
 Section with_seats(std::string number, int registered, int seats, std::string type = "Lecture") {
-    return Section(std::move(type), {}, {"", ""}, "", registered, seats, "", std::move(number));
+    return Section(std::move(type), {}, {"", ""}, "", registered, seats, /*instructors=*/{}, std::move(number));
 }
 
 TEST(Section, FullWhenEveryKnownSeatIsTaken) {
