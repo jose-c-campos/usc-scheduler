@@ -11,6 +11,8 @@ Runs the engine against a database holding the frozen fixture
             10 schedules, scores descending, no clashes (rechecked here from the
             JSON), every option in the golden set, clean names and days, the three
             log lines the frontend parses, and two runs giving the same answer.
+            A search with "expect_first" also checks the ranking: the first schedule
+            must contain those section numbers.
 
 Known bugs: an entry or check marked with a known bug is reported as a known
 failure. If it passes, the run fails ("unexpected pass") so the marker comes off
@@ -210,6 +212,16 @@ def contract_checks(search, runs, golden_by_course):
     checks["max_10"] = Outcome(n <= 10, f"{n} schedules")
     scores = [s["score"] for s in schedules]
     checks["scores_descending"] = Outcome(scores == sorted(scores, reverse=True), f"scores {scores}")
+
+    if search.get("expect_first"):
+        # The ranking itself: the best schedule must contain these sections (each worked out by hand
+        # from the fixture's invented ratings; contract.json says how in the search's "why").
+        want = search["expect_first"]
+        top = schedules[0]["classes"] if schedules else []
+        got = {x["section_number"] for c in top for x in c["sections"]}
+        shown = "; ".join(f"{c['code']} {' + '.join(x['section_number'] for x in c['sections'])}" for c in top)
+        checks["expect_first"] = Outcome(all(n in got for n in want),
+                                         f"first schedule: {shown or 'none'}; expected it to contain {' + '.join(want)}")
 
     clash, not_golden, bad_names, bad_days = [], [], [], []
     for i, s in enumerate(schedules, 1):

@@ -6,7 +6,7 @@ Three layers, all run by the `engine-tests` CI job on every pull request:
 |---|---|---|
 | Unit tests (GoogleTest, no DB) | One course's options (`build_bundles`), the clash rule (`sections_conflict`), professor points, the days-off score, repeatable rankings (ties), the guard rails, time parsing and day bits. Plus one CTest on the binary itself: a `--json` search with no courses returns no schedules | `unit/`, `CMakeLists.txt` |
 | Golden bundles | For 16 real courses, the exact options (lecture + discussion/lab/quiz combinations) the engine offers, with "exclude full sections" on and off | `golden/bundles.json` |
-| Output contract | Real `--json` multi-course searches: the JSON parses, at most 10 schedules, scores descending, no clashes (rechecked from the JSON), every option in the golden set, clean names and days, the three log lines the frontend parses, the same answer twice | `golden/contract.json` |
+| Output contract | Real `--json` multi-course searches: the JSON parses, at most 10 schedules, scores descending, no clashes (rechecked from the JSON), every option in the golden set, clean names and days, the three log lines the frontend parses, the same answer twice. **The ranking (since 2026-12-06):** a search with `expect_first` names sections the first schedule must contain, one search per Preferences input | `golden/contract.json` |
 
 `run_golden.py` runs the last two against a database loaded with the fixture.
 
@@ -31,6 +31,13 @@ Entries that today's engine gets wrong carry a `known_bug` marker (legend: `bugs
 - **Known failures** are reported, not failed.
 - **A marked entry that passes fails the run** ("unexpected pass"), so each marker comes off in the change that fixes its bug.
 - **Exception:** markers whose bug is `"strict": false`. Those depend on timing or on the build, so they may pass or fail.
+
+## Ranking checks (`expect_first`)
+
+Each Preferences input has a search whose best schedule must change when the input works: `days-off-site-names`, `evening`, `shorter`, `longer`, `several-prefs` and `co-taught-rank` (the pre-Spring Boot sprint, `claude/SPRINT_HANDOFF.md` §8.3).
+- **Every expectation is worked out by hand** from the fixture's invented ratings, in the search's `why`: professor points = 2 × (overall + course rating or overall + would-take-again ÷ 20 + 5 − difficulty), averaged over the schedule's rated sections. Ties go to the lower section numbers, so the first schedule is repeatable.
+- **Before changing a weight or a formula,** recompute the affected searches by hand. If one no longer holds, that's a question for the user, not a new expectation.
+- Until its fix lands, each search's `expect_first` carries the marker of the phase that fixes it (Phase 1A: days off, time of day; Phase 1B: class length, the score cap; Phase 1C: co-taught ratings, `bug3`).
 
 ## Running it locally
 
