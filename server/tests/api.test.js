@@ -27,6 +27,17 @@ describe('Health check', () => {
   });
 });
 
+// ─── Removed routes ───────────────────────────────────────────────────────────
+
+describe('Removed routes', () => {
+  // It served a made-up rating under a real professor's name (claude/SPRINT_HANDOFF.md
+  // §8.4 item 2.4). Nothing called it.
+  it('GET /api/mock-professor is gone (404)', async () => {
+    const res = await request(app).get('/api/mock-professor');
+    expect(res.status).toBe(404);
+  });
+});
+
 // ─── Active semester ──────────────────────────────────────────────────────────
 
 describe('Active semester', () => {

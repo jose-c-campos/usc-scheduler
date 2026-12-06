@@ -483,23 +483,6 @@ app.get('/api/professor-ratings', async (req, res) => {
 });
 
 /* --------------------------------------------------------------------- */
-/*  GET  /api/mock-professor                                             */
-/* --------------------------------------------------------------------- */
-app.get('/api/mock-professor', (req, res) => {
-  console.log('Mock professor API hit');
-  const mockData = {
-    'Tracie Mayfield': {
-      quality: 4.6,
-      difficulty: 2.9,
-      would_take_again: 92,
-      course_quality: 4.5,
-      course_difficulty: 3.0
-    }
-  };
-  res.json(mockData);
-});
-
-/* --------------------------------------------------------------------- */
 /*  POST /api/generate‑schedules   (existing JSON endpoint)               */
 /* --------------------------------------------------------------------- */
 app.post('/api/generate-schedules', async (req, res) => {
