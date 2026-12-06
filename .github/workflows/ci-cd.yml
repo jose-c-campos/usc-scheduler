@@ -193,11 +193,12 @@ jobs:
       - name: Install libpq headers
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpq-dev
 
-      - name: Load the schema and the test fixture
+      - name: Load the schema and the test fixtures
         run: >-
           psql -h localhost -U ci_user -d usc_sched_test -v ON_ERROR_STOP=1 -q
           -f server/database/migrations/002_scheduling_schema.sql
           -f scheduler/tests/fixtures/spring2027.sql
+          -f scheduler/tests/fixtures/ratings_edge_cases.sql
 
       - name: Build (Debug, sanitizers)
         run: |

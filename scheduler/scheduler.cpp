@@ -11,12 +11,6 @@
 #include <chrono>
 #include <cmath>
 
-// Helper function for clamping values since std::clamp is C++17
-template<typename T>
-T clamp(const T& value, const T& low, const T& high) {
-    return value < low ? low : (value > high ? high : value);
-}
-
 void wait_all_then_rethrow(std::vector<std::future<void>>& tasks) {
     for (auto& task : tasks) task.wait();
     for (auto& task : tasks) task.get();  // rethrows the first stored exception
@@ -289,35 +283,11 @@ void Scheduler::print_schedule(const Schedule& schedule, bool include_scores) co
             total += value;
         }
         
-        // Calculate normalized score using the same formula as in evaluate_schedule_with_cache
-        double normalized = 0;
-        
-        // DEBUG: Print raw score components for debugging
-        std::cout << "\nRAW SCORE COMPONENTS:\n";
-        for (const auto& [component, value] : scores) {
-            std::cout << "  " << component << ": " << std::fixed 
-                      << std::setprecision(2) << value << "\n";
-        }
-        
-        // Apply a massive base boost to all raw scores
-        double boosted_total = total + 40.0;
-        
-        // Maximum-generosity normalization curve
-        if (boosted_total >= 60) {  // High scores: 60+ → 8.5-10.0
-            normalized = 8.5 + (boosted_total - 60) * 1.5 / 40.0;
-            std::cout << "Score bracket: High (60+) → " << normalized << std::endl;
-        } else if (boosted_total >= 45) {  // Good scores: 45-60 → 7.5-8.5
-            normalized = 7.5 + (boosted_total - 45) * 1.0 / 15.0;
-            std::cout << "Score bracket: Good (45-60) → " << normalized << std::endl;
-        } else {  // All other scores: 0-45 → 6.0-7.5
-            normalized = 6.0 + (boosted_total / 45.0) * 1.5;
-            std::cout << "Score bracket: Baseline (0-45) → " << normalized << std::endl;
-        }
-        normalized = clamp(normalized, 0.0, 10.0);
-        
-        std::cout << "\nRaw Score: " << std::fixed << std::setprecision(2) << total << "\n";
-        std::cout << "Normalized Score (0-10): " << std::fixed << std::setprecision(2) 
-                  << normalized << "\n";
+        // The same number the site shows (display_score), next to the points that rank.
+        std::cout << "\nRaw Score (0-100, ranks the schedules): " << std::fixed
+                  << std::setprecision(2) << total << "\n";
+        std::cout << "Normalized Score (0-10): " << std::fixed << std::setprecision(2)
+                  << display_score(total) << "\n";
     }
     
     std::cout << "=====================\n\n";

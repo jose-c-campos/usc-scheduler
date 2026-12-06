@@ -3,6 +3,7 @@
 #include <string>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include "section.h"
 
@@ -25,13 +26,16 @@ public:
     // The same sections, grouped by exact type (alphabetically).
     std::vector<std::vector<Section>> find_sections_for_class(const std::string& class_code);
 
-    // Professor ratings
+    // One professor's ratings, as stored. A part the database doesn't have is std::nullopt;
+    // until the sprint's Phase 1C it read as 0, so a missing would-take-again counted as 0%.
+    // RMP's qualities and difficulties run 1-5, so a stored 0 means none as well;
+    // would-take-again is a percentage where 0 is a real answer.
     struct ProfessorRating {
-        double quality = 0.0;
-        double difficulty = 0.0;
-        double would_take_again = 0.0;
-        double course_specific_quality = 0.0;
-        double course_specific_difficulty = 0.0;
+        std::optional<double> quality;
+        std::optional<double> difficulty;
+        std::optional<double> would_take_again;
+        std::optional<double> course_specific_quality;
+        std::optional<double> course_specific_difficulty;
     };
     
     ProfessorRating get_professor_ratings(const std::string& professor_name, 

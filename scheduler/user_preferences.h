@@ -48,19 +48,30 @@
 
 class UserPreferences {
 public:
+    // Time of Day zones, by a section's start time (the user, 2026-12-05): morning before
+    // 12:00 pm, afternoon 12:00-4:59 pm, evening 5:00 pm or later. No outer limits, so a
+    // 7:00 am class is morning. A start exactly on a boundary belongs to the later zone.
+    static constexpr int kMorning = 1;
+    static constexpr int kAfternoon = 2;
+    static constexpr int kEvening = 4;
+    static int time_zone_of(double start_hour);  // kMorning, kAfternoon or kEvening
+
     // Constructor
     UserPreferences();
-    
-    // Preference setters
+
+    // Preference setters. Each takes the site's value as the API sends it (server.js
+    // formatForCli); anything it doesn't know means no preference.
+    // Time of Day: up to two choices, comma-separated, meaning either ("morning,evening").
     void set_time_of_day_preference(const std::string& pref);
     void set_days_off(const std::vector<std::string>& days);
+    // Class Length: "shorter-frequent" or "longer-less-frequent" (also "shorter" / "longer").
     void set_lecture_length_preference(const std::string& pref);
     void set_avoid_labs(bool avoid);
     void set_avoid_discussions(bool avoid);
     void set_exclude_full_sections(bool exclude); // New setter
     
     // Preference getters
-    int get_time_of_day_preference() const;
+    int get_time_of_day_zones() const;  // kMorning | kAfternoon | kEvening; 0 = no preference
     // A reference, not a copy: day_bundle took begin() and end() from two separate calls,
     // which were two different temporary vectors (undefined behaviour; a segfault on
     // every search with a day off, in the production build).
@@ -71,7 +82,7 @@ public:
     bool get_exclude_full_sections() const; // New getter
     
 private:
-    int time_of_day_preference_; // -1 for morning, 0 for no preference, 1 for afternoon
+    int time_of_day_zones_; // kMorning | kAfternoon | kEvening, 0 for no preference
     std::vector<std::string> days_off_;
     int lecture_length_preference_; // -1 for shorter, 0 for no preference, 1 for longer
     bool avoid_labs_;

@@ -2,7 +2,7 @@
 "about": "Expected options (bundles) per course with exclude-full on and off, on the frozen fixture scheduler/tests/fixtures/spring2027.sql. An option is a set of section numbers. Written from USC's pairing rules and enrolment evidence; the user reviews the five named courses (AME 308, BUAD 307, BUAD 311, CHEM 105A, CORE 103) against WebReg. known_bug marks what today's engine gets wrong: the runner reports those as known failures, and fails if one passes (unless its bug is non-strict), so each marker comes off with its fix.",
 "semester": "20271",
 "bugs": {},
-"sections_in_fixture": {"ACCT 371": 3, "AME 308": 5, "BISC 220": 45, "BUAD 307": 24, "BUAD 311": 9, "CE 108": 3, "CHEM 105A": 30, "CHEM 115B": 6, "COLT 102": 5, "CORE 103": 10, "CSCI 170": 7, "CSCI 457": 7, "EE 510": 4, "MATH 511A": 4, "PHYS 135A": 15, "TAC 115": 10},
+"sections_in_fixture": {"ACCT 371": 3, "AME 308": 5, "BISC 220": 45, "BUAD 307": 24, "BUAD 311": 9, "CE 108": 3, "CHEM 105A": 30, "CHEM 115B": 6, "COLT 102": 5, "CORE 103": 10, "CSCI 170": 7, "CSCI 457": 7, "EE 510": 4, "MATH 511A": 4, "PHYS 135A": 15, "TAC 115": 10, "TEST 400": 2},
 "entries": [
   {"course": "ACCT 371", "exclude_full": true, "why": "All three sections are full (52/52, 52/52, 104/104).",
    "expected": []},
@@ -459,5 +459,7 @@
      ["31812", "31991"],
      ["31813", "31889"],
      ["31813", "31991"]
-   ]}
+   ]},
+  {"course": "TEST 400", "exclude_full": true, "why": "Invented (fixtures/ratings_edge_cases.sql): two lecture-only sections, each an option of its own.", "expected": [["90001"], ["90002"]]},
+  {"course": "TEST 400", "exclude_full": false, "why": "The same: nothing is full.", "expected": [["90001"], ["90002"]]}
 ]}

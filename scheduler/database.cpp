@@ -92,9 +92,14 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
     // bundle_key is USC's link letter, which says which sections pair (bundles.h). The
     // scraper's parent link (parent_section_id) can name only one lecture, so pairing
     // doesn't use it any more.
-    const char* query = "SELECT s.type, s.days_of_week, s.start_time, s.end_time, "
+    // The two arrays come as plain lists, so Postgres does the unquoting (Phase 1C): the
+    // days joined with ',', the instructors with the unit separator '\x1f', which no name
+    // contains (0 of 9,750 Spring 2027 sections hold a comma, brace, quote or control
+    // character). Read as array text, co-taught names came out as A","B.
+    const char* query = "SELECT s.type, array_to_string(s.days_of_week, ','), s.start_time, s.end_time, "
                        "s.location, s.num_students_enrolled, s.num_seats, "
-                       "s.instructors, s.section_number, NULLIF(s.bundle_key, '') AS link_letter "
+                       "array_to_string(s.instructors, E'\\x1f'), s.section_number, "
+                       "NULLIF(s.bundle_key, '') AS link_letter "
                        "FROM sections s "
                        "JOIN courses c ON s.course_id = c.id "
                        "WHERE c.code = $1 AND c.semester = $2";
@@ -138,26 +143,19 @@ std::vector<Section> DatabaseConnection::query_sections_from_db(const std::strin
                                                    : std::stoi(PQgetvalue(result, i, 5));
         int seats = PQgetisnull(result, i, 6) ? Section::kUnknownCount
                                               : std::stoi(PQgetvalue(result, i, 6));
-        std::string instructor = PQgetvalue(result, i, 7);
+        // NULL (no array) reads as "": no instructors (TBA), no days.
+        std::vector<std::string> instructors = split_list(PQgetvalue(result, i, 7), '\x1f');
         std::string section_number = PQgetvalue(result, i, 8);
         std::string link_letter = PQgetisnull(result, i, 9) ? "" : PQgetvalue(result, i, 9);
-        
-        // Parse meeting days
-        std::vector<std::string> meeting_days;
-        std::istringstream iss(meeting_days_str);
-        std::string day;
-        while (iss >> day) {
-            meeting_days.push_back(day);
-        }
-        
+
         sections.emplace_back(
             section_type,
-            meeting_days,
+            split_list(meeting_days_str, ','),
             std::make_pair(start_time, end_time),
             location,
             registered,
             seats,
-            instructor,
+            std::move(instructors),
             section_number,
             link_letter
         );
@@ -187,16 +185,21 @@ std::vector<std::vector<Section>> DatabaseConnection::find_sections_for_class(
     return result;
 }
 
+namespace {
+// A NUMERIC cell, or std::nullopt for NULL (Phase 1C: never read a missing value as 0).
+std::optional<double> nullable_number(PGresult* res, int row, int col) {
+    if (PQgetisnull(res, row, col)) return std::nullopt;
+    return std::stod(PQgetvalue(res, row, col));
+}
+}  // namespace
+
 DatabaseConnection::ProfessorRating DatabaseConnection::get_professor_ratings(
     const std::string& professor_name, const std::string& course_code) {
         
-        ProfessorRating r{};                      // all fields start at 0
+        ProfessorRating r{};                      // every part unknown
          std::string name = professor_name;    
 
-        /* strip curls / quotes that sometimes arrive from the section record */
-        name.erase(std::remove_if(name.begin(), name.end(),
-                                [](char c){return c=='{'||c=='}'||c=='\"';}),
-                name.end());
+        // One instructor's name, clean since Phase 1C (the section query unquotes the array).
         if (name.empty()) return r;               // nothing to look up
 
         check_connection();
@@ -205,11 +208,11 @@ DatabaseConnection::ProfessorRating DatabaseConnection::get_professor_ratings(
         {
             const char* qry = R"SQL(
             SELECT
-                   COALESCE(pcr.avg_quality,0)      ,
-                   COALESCE(pcr.avg_difficulty,0)   ,
-                   COALESCE(p.would_take_again_percent,0),
-                   COALESCE(p.avg_rating,0)         ,
-                   COALESCE(p.avg_difficulty,0)
+                   pcr.avg_quality              ,
+                   pcr.avg_difficulty           ,
+                   p.would_take_again_percent   ,
+                   p.avg_rating                 ,
+                   p.avg_difficulty
             FROM   professors            p
             JOIN   prof_course_ratings   pcr
                    ON p.id = pcr.professor_id
@@ -228,11 +231,11 @@ DatabaseConnection::ProfessorRating DatabaseConnection::get_professor_ratings(
                                          nullptr, nullptr, 0);
 
             if (PQresultStatus(res)==PGRES_TUPLES_OK && PQntuples(res)==1) {
-                r.course_specific_quality    = std::stod(PQgetvalue(res,0,0));
-                r.course_specific_difficulty = std::stod(PQgetvalue(res,0,1));
-                r.would_take_again           = std::stod(PQgetvalue(res,0,2));
-                r.quality                    = std::stod(PQgetvalue(res,0,3));
-                r.difficulty                 = std::stod(PQgetvalue(res,0,4));
+                r.course_specific_quality    = nullable_number(res,0,0);
+                r.course_specific_difficulty = nullable_number(res,0,1);
+                r.would_take_again           = nullable_number(res,0,2);
+                r.quality                    = nullable_number(res,0,3);
+                r.difficulty                 = nullable_number(res,0,4);
                 PQclear(res);
                 return r;                           // got the best data
             }
@@ -240,30 +243,34 @@ DatabaseConnection::ProfessorRating DatabaseConnection::get_professor_ratings(
         }
 
         /* 2️⃣  fall back to professor‑wide numbers  -------------------------- */
+        // The same name, case, spaces and punctuation ignored ("T.J. Wong" = "TJ Wong"); the
+        // exact spelling first, then a rated row, then the oldest: the ratings route's rule
+        // (server.js OVERALL_RATING_SQL), so the ranking and the cards agree on who's rated.
+        // Never a substring (Phase 1C): ILIKE '%name%' with no order gave a name inside a
+        // longer one that row's rating ("Instructor 40" took "Instructor 400"'s; on prod,
+        // Hao Ji, Linda Ko, Yi Qi), and would lend a name the RMP cleanse blanked a stranger's.
         {
-            const char* qry =
-                "SELECT avg_rating, avg_difficulty, would_take_again_percent "
-                "FROM professors "
-                "WHERE name ILIKE $1 "
-                "LIMIT 1";
-            std::string n = "%" + name + "%";
-            const char* val[1] = { n.c_str() };
+            const char* qry = R"SQL(
+            SELECT avg_rating, avg_difficulty, would_take_again_percent
+            FROM   professors p
+            WHERE  lower(regexp_replace(p.name, '[^A-Za-z0-9]', '', 'g'))
+                   = lower(regexp_replace($1,   '[^A-Za-z0-9]', '', 'g'))
+            ORDER BY (p.name = $1) DESC, (p.avg_rating IS NOT NULL) DESC, p.id
+            LIMIT 1)SQL";
+            const char* val[1] = { name.c_str() };
 
             PGresult* res = PQexecParams(conn, qry, 1, nullptr, val,
                                         nullptr, nullptr, 0);
 
             if (PQresultStatus(res)==PGRES_TUPLES_OK && PQntuples(res)==1) {
-                if (!PQgetisnull(res,0,0))
-                    r.quality    = std::stod(PQgetvalue(res,0,0));
-                if (!PQgetisnull(res,0,1))
-                    r.difficulty = std::stod(PQgetvalue(res,0,1));
-                if (!PQgetisnull(res,0,2))
-                    r.would_take_again = std::stod(PQgetvalue(res,0,2));
+                r.quality          = nullable_number(res,0,0);
+                r.difficulty       = nullable_number(res,0,1);
+                r.would_take_again = nullable_number(res,0,2);
             }
             PQclear(res);
         }
 
-        /* 3️⃣  nothing in DB → keep zeros (don’t randomise)  ---------------- */
+        /* 3️⃣  nothing in DB → every part unknown (never a made-up number) -- */
         return r;
     
     // For debugging, output what's being queried
