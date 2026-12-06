@@ -9,6 +9,7 @@ import SchedulePreview from '../components/SchedulePreview';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
 import { fetchActiveSemester, formatSemester, useActiveSemester } from '../lib/semester';
+import { fetchRatings, professorCards, shownSections, type ProfessorCard } from '../lib/professorRatings';
 
 /* -------------------------------------------------------------------------- *
  *  Extracted modal component (defined OUTSIDE Scheduler) so it does not get
@@ -125,10 +126,6 @@ type LoadingStage = 'idle' | 'building' | 'scoring' | 'done';
 
 type BuildStats = { total: number; ms: number };
 
-// Helper – used by getProfessorsFromSchedule to smooth multiple sections
-const runningAverage = (oldVal: number, newVal: number, n: number) =>
-  (oldVal * (n - 1) + newVal) / n;
-
 const Scheduler: React.FC = () => {
   /** ───────── State ───────── */
   const [classSpots, setClassSpots] = useState<
@@ -148,6 +145,8 @@ const Scheduler: React.FC = () => {
   });
 
   const [schedules, setSchedules]       = useState<any[]>([]);
+  // Each generated schedule's professor cards (null while their ratings load)
+  const [resultCards, setResultCards]   = useState<ProfessorCard[][] | null>(null);
   const [showResults, setShowResults]   = useState(false);
   const [error, setError]               = useState('');
   const [loadingStage, setLoadingStage] = useState<LoadingStage>('idle');
@@ -401,53 +400,27 @@ const Scheduler: React.FC = () => {
     });
   };
 
-  /** ───────── Transform backend JSON → professor cards ───────── */
-  const getProfessorsFromSchedule = (schedule: any) => {
-    const map: Record<string, any> = {};
-
-    schedule.classes.forEach((cls: any) => {
-      cls.sections.forEach((sec: any) => {
-        const name = sec.instructor?.trim();
-        if (!name || name.toLowerCase() === 'tba' || name === 'TBA') return; // Skip TBA instructors
-
-        // make sure rating object exists & provide 0 defaults
-        const r = {
-          quality          : sec.ratings?.quality           ?? 0,
-          difficulty       : sec.ratings?.difficulty        ?? 0,
-          would_take_again : sec.ratings?.would_take_again  ?? 0,
-          course_quality   : sec.ratings?.course_quality    ?? 0,
-          course_difficulty: sec.ratings?.course_difficulty ?? 0
-        };
-
-        if (!map[name]) {
-          map[name] = {
-            name,
-            classCodes: [cls.code],
-            // prefer course‑specific metrics when available (> 0)
-            overallRating : r.quality,
-            courseRating  : r.course_quality   > 0 ? r.course_quality   : r.quality,
-            difficulty    : r.course_difficulty> 0 ? r.course_difficulty: r.difficulty,
-            wouldTakeAgain: r.would_take_again,
-            _count        : 1                        // internal helper
-          };
-        } else {
-          const p = map[name];
-          if (!p.classCodes.includes(cls.code)) p.classCodes.push(cls.code);
-          p._count += 1;
-          p.overallRating  = runningAverage(p.overallRating,  r.quality,           p._count);
-          p.courseRating   = runningAverage(p.courseRating,   r.course_quality>0? r.course_quality: r.quality, p._count);
-          p.difficulty     = runningAverage(p.difficulty,     r.course_difficulty>0? r.course_difficulty: r.difficulty, p._count);
-          p.wouldTakeAgain = runningAverage(p.wouldTakeAgain, r.would_take_again,   p._count);
-        }
-      });
+  /** ───────── Professor cards for the generated results ─────────
+   *  From /api/professor-ratings, like the preview and saved schedules: one
+   *  lookup for every schedule shown. The engine's own `ratings` on each section
+   *  can't do it: it rates a co-taught pair as one name (nobody), and sends 0
+   *  for a rating it doesn't have, even a would-take-again of 0%. Until the
+   *  lookup is back, the cards are empty, never made-up (lib/professorRatings.ts). */
+  useEffect(() => {
+    if (!Array.isArray(schedules) || schedules.length === 0) {
+      setResultCards(null);
+      return;
+    }
+    let current = true;
+    const shownBySchedule = schedules.map(schedule => shownSections(schedule.classes));
+    setResultCards(null);
+    fetchRatings(shownBySchedule.flat()).then(lookup => {
+      if (current) {
+        setResultCards(shownBySchedule.map(shown => professorCards(shown, lookup)));
+      }
     });
-
-    // strip the private _count
-    return Object.values(map).map(p => {
-      const { _count, ...rest } = p as any;
-      return rest;
-    });
-  };
+    return () => { current = false; };
+  }, [schedules]);
 
   /** ───────── Get all class selections from all spots for the preview ───────── */
   const getAllClassSelections = () => {
@@ -518,7 +491,7 @@ const Scheduler: React.FC = () => {
               </div>
 
               <div className="space-y-8">
-                {schedules.map(schedule => (
+                {schedules.map((schedule, index) => (
                   <div key={schedule.id} className="bg-white/10 rounded-lg p-4">
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                       {/* score */}
@@ -534,7 +507,7 @@ const Scheduler: React.FC = () => {
 
                       {/* professor cards */}
                       <div className="lg:col-span-4">
-                        <ProfessorFrame professors={getProfessorsFromSchedule(schedule)} />
+                        <ProfessorFrame professors={resultCards?.[index] ?? []} />
                       </div>
                     </div>
                   </div>

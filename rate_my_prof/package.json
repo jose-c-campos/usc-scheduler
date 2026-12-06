@@ -12,7 +12,6 @@
     "typescript": "^5"
   },
   "scripts": {
-    "start": "node --loader ts-node/esm src/cli.ts",
     "build": "tsc",
     "test": "node dist/test_cli.js"
   }
