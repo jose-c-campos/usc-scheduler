@@ -1,7 +1,9 @@
 // User schedule related routes
 const express = require('express');
 const router = express.Router();
+const jwt = require('jsonwebtoken');
 const { Pool } = require('pg');
+const { jwtSecret } = require('../lib/jwtSecret');
 
 console.log('Schedules routes module loaded');
 
@@ -18,6 +20,10 @@ if (!process.env.USC_DB_USER || !process.env.USC_DB_PASSWORD) {
   console.warn('USC_DB_USER/USC_DB_PASSWORD not set. Schedules routes DB access may fail.');
 }
 
+// The same secret auth.js signs with. In production a real JWT_SECRET is required:
+// without one, loading this file throws and the API doesn't start (lib/jwtSecret.js).
+const JWT_SECRET = jwtSecret();
+
 // Middleware to authenticate JWT token (reused from auth.js)
 function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
@@ -27,10 +33,7 @@ function authenticateToken(req, res, next) {
   if (!token) {
     return res.status(401).json({ message: 'Authentication token required' });
   }
-  
-  const jwt = require('jsonwebtoken');
-  const JWT_SECRET = process.env.JWT_SECRET || 'your_jwt_secret_key'; // IMPORTANT: Set this in production
-  
+
   jwt.verify(token, JWT_SECRET, (err, user) => {
     if (err) {
       console.error('Token verification error:', err);
