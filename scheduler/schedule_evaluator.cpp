@@ -1,6 +1,7 @@
 #include "schedule_evaluator.h"
 #include "time_utils.h"
 #include <algorithm>
+#include <bitset>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
@@ -149,41 +150,35 @@ double ScheduleEvaluator::day_bundle(const Schedule& sched,
                                      const UserPreferences& prefs) const {
     if (prefs.get_days_off().empty()) return 0;      // no preference
 
-    std::set<std::string> used = get_schedule_days_used(sched);
-    std::set<std::string> unwanted(prefs.get_days_off().begin(),
-                                   prefs.get_days_off().end());
+    // The days off come as the site names them ("Friday"); the sections' days are parsed by the
+    // same function, so "Friday" and "Fri" are one day. Weekdays only, as the site offers.
+    // Unknown names add no day; a section with no days (TBA) never uses a day off.
+    constexpr uint8_t kWeekdays = 0x1F;              // Mon..Fri
+    const uint8_t unwanted = Section::day_bits_from_names(prefs.get_days_off()) & kWeekdays;
+    uint8_t used = 0;
+    for (const auto& item : sched)
+        for (const auto& s : item.sections) used |= s.get_day_bits();
 
-    /* max 20 pts, lose 5 for every “bad” day that contains class */
-    double score = 20.0;
-    for (const auto& d : unwanted)
-        if (used.count(d)) score -= 5.0;
-    return std::max(0.0,score);
+    /* max 20 pts, lose 5 for every day off that has class */
+    const auto bad_days = std::bitset<8>(unwanted & used).count();
+    return std::max(0.0, 20.0 - 5.0 * static_cast<double>(bad_days));
 }
 
 double ScheduleEvaluator::time_bundle(const Schedule& sched,
                                       const UserPreferences& prefs) const {
-    int pref = prefs.get_time_of_day_preference();   // -1 morn, 0 none, 1 aft, 2 eve
-    if (pref==0) return 0;                           // no preference
+    const int zones = prefs.get_time_of_day_zones(); // up to two of morning / afternoon / evening
+    if (zones==0) return 0;                          // no preference
 
     auto [earliest,latest] = get_schedule_time_range(sched);
     if (earliest<0) return 0;
 
-    auto in_zone = [&](double h){
-        switch(pref){
-            case -1: return h>=8  && h<11.5;
-            case  1: return h>=11.5 && h<16;
-            case  2: return h>=16 && h<=21;
-        }
-        return false;
-    };
-
-    /* start at 20, subtract 5 for each section whose *start* is outside the zone */
+    /* start at 20, subtract 5 for each section whose *start* is in none of the chosen zones */
     double score = 20.0;
     for (const auto& it : sched)
         for (const auto& s : it.sections) {
             auto [sh,eh,du] = get_section_time_info(s);
-            if (sh<0) continue;
-            if (!in_zone(sh)) score -= 5.0;
+            if (sh<0) continue;                      // TBA: no start time
+            if (!(UserPreferences::time_zone_of(sh) & zones)) score -= 5.0;
         }
     return std::max(0.0,score);
 }

@@ -47,6 +47,11 @@ public:
     uint8_t get_day_bits() const;        // Mon 0x01, Tue 0x02, ... Sun 0x40; 0 when no days
     int get_num_registered_students() const;  // Returns the number of enrolled students
 
+    // Day bits from day names, short or full ("Mon", "Monday", "Tues"...); unknown names add
+    // nothing. The one day parser: sections' days (for clashes) and the student's days off
+    // (day_bundle) both go through it, so the two spellings can't disagree.
+    static uint8_t day_bits_from_names(const std::vector<std::string>& days);
+
 private:
     std::string sectionType;
     std::vector<std::string> meeting_days;
@@ -59,8 +64,6 @@ private:
     std::string link_letter;
     // Computed once from meeting_days: conflict checks read it for every pair of sections.
     uint8_t day_bits = 0;
-
-    static uint8_t compute_day_bits(const std::vector<std::string>& days);
 };
 
 // True when two sections meet on a common day at overlapping times. This is the one clash

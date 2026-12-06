@@ -61,7 +61,7 @@ Section::Section(std::string sectionType,
             }
         }
     }
-    day_bits = compute_day_bits(this->meeting_days);
+    day_bits = day_bits_from_names(this->meeting_days);
 }
 
 // Replaces Section::conflicts_with, which nothing called and which compared day names
@@ -155,7 +155,7 @@ uint8_t Section::get_day_bits() const {
     return day_bits;
 }
 
-uint8_t Section::compute_day_bits(const std::vector<std::string>& days) {
+uint8_t Section::day_bits_from_names(const std::vector<std::string>& days) {
     uint8_t bits = 0;
     for (const auto& day : days) {
         // Monday

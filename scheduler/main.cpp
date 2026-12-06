@@ -105,13 +105,9 @@ void parse_args(int argc, char* argv[],
                 while (safe_parts.size() < 6) {
                     safe_parts.push_back("");
                 }
-                if (safe_parts[0] == "morning") {
-                    prefs.set_time_of_day_preference("morning");
-                } else if (safe_parts[0] == "afternoon") {
-                    prefs.set_time_of_day_preference("afternoon");
-                } else {
-                    prefs.set_time_of_day_preference("no-preference");
-                }
+                // Time of Day and Class Length go straight to their setters, which read the
+                // site's names (server.js formatForCli) and treat anything else as no preference.
+                prefs.set_time_of_day_preference(safe_parts[0]);
                 std::vector<std::string> empty_days;
                 prefs.set_days_off(empty_days);
                 if (!safe_parts[1].empty() && safe_parts[1] != "none") {
@@ -122,13 +118,7 @@ void parse_args(int argc, char* argv[],
                         }
                     } catch (...) {}
                 }
-                if (safe_parts[2] == "shorter") {
-                    prefs.set_lecture_length_preference("shorter");
-                } else if (safe_parts[2] == "longer") {
-                    prefs.set_lecture_length_preference("longer");
-                } else {
-                    prefs.set_lecture_length_preference("no-preference");
-                }
+                prefs.set_lecture_length_preference(safe_parts[2]);
                 prefs.set_avoid_labs(safe_parts[3] == "1");
                 prefs.set_avoid_discussions(safe_parts[4] == "1");
                 prefs.set_exclude_full_sections(safe_parts[5] == "1");
