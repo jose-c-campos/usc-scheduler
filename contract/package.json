@@ -1,0 +1,19 @@
+{
+  "name": "usc-scheduler-contract",
+  "private": true,
+  "description": "The API contract: what the Express API answers today, which the Java API must match (scripts/run.sh starts an API and runs this suite against it).",
+  "scripts": {
+    "test": "TZ=UTC jest --runInBand --ci"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testTimeout": 20000,
+    "testSequencer": "./lib/sequencer.js"
+  },
+  "devDependencies": {
+    "jest": "29.7.0",
+    "jsonwebtoken": "9.0.2",
+    "pg": "8.16.3",
+    "supertest": "7.2.2"
+  }
+}
