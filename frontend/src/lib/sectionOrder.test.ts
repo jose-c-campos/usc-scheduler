@@ -5,7 +5,7 @@
 // section numbers, days and times, with placeholder instructor names (the engine test
 // fixture's where it has the course) that keep the real last names' order.
 import { describe, expect, it } from 'vitest';
-import { compareSections, type DropdownSection } from './sectionOrder';
+import { compareSections, firstDayIndex, startMinutes, type DropdownSection } from './sectionOrder';
 
 const section = (id: string, professor: string, days: string, time: string): DropdownSection =>
   ({ id, professor, days, time });
@@ -111,5 +111,30 @@ describe('the section dropdown order', () => {
     ];
     // Adams (the co-taught pair's last name), Moreno, Zeller.
     expect(dropdownOrder(lectures)).toEqual(['2', '1', '3']);
+  });
+});
+
+describe('reading the days and the time', () => {
+  it.each([
+    ['Mon', 0], ['TueThu', 1], ['FriWed', 2], ['MonWedFri', 0], ['Sat', 5], ['SatSun', 5], ['Sun', 6],
+    ['', 7], ['TBA', 7],
+  ])('the earliest day of "%s" is %i (0 = Monday, 7 = none)', (days, index) => {
+    expect(firstDayIndex(days)).toBe(index);
+  });
+
+  it.each([
+    ['8:00 am - 9:50 am', 8 * 60],
+    ['10:00 am - 11:50 am', 10 * 60],
+    ['12:00 pm - 1:50 pm', 12 * 60],        // noon
+    ['12:30 am - 1:00 am', 30],             // just after midnight
+    ['1:00 pm - 2:20 pm', 13 * 60],
+    ['11:59 pm - 12:30 am', 23 * 60 + 59],
+  ])('"%s" starts %i minutes after midnight', (time, minutes) => {
+    expect(startMinutes(time)).toBe(minutes);
+  });
+
+  it('puts a time it can\'t read ("TBA", empty) after every real time', () => {
+    expect(startMinutes('TBA')).toBeGreaterThan(startMinutes('11:59 pm - 12:30 am'));
+    expect(startMinutes('')).toBe(startMinutes('TBA'));
   });
 });
