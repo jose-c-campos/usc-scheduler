@@ -202,14 +202,43 @@ app.get('/api/class-sections/:code', async (req, res) => {
 /* --------------------------------------------------------------------- */
 /*  GET  /api/generate‑schedules‑stream   (Server‑Sent Events)            */
 /* --------------------------------------------------------------------- */
+// One Generate Schedules search: runs the engine and streams it to the page.
+//   - `log`: each line the engine prints before its answer (the page reads three of
+//     them for its progress text: claude/cpp_engine.md);
+//   - then exactly one of
+//       `done`:  the engine's answer, {"schedules":[...]}, compacted;
+//       `error`: one line of plain text (the page says "Scheduler failed – please try
+//                again." and goes back to the search).
+// Every way a search can fail ends in `error`, never in a `done` the page can't show
+// (an empty one blanked the page) and never by crashing the API: a missing or
+// unstartable engine, its {"error": …} with exit code 1, a crash, an answer cut short,
+// a bad request, or the time limit (claude/SPRINT_HANDOFF.md §8.4 item 2.3).
+// The engine is stopped when the student leaves before the answer, or at the time
+// limit. SCHEDULER_PATH can point at another engine (the tests' fakes).
+const GENERATION_TIMEOUT_MS = 2 * 60 * 1000;   // the heaviest test search takes ~2 s
+const SEARCH_FAILED         = 'The scheduler failed.';
+const SEARCH_TIMED_OUT      = 'The search took too long and was stopped.';
+const SEARCH_NOT_UNDERSTOOD = 'The search request was not understood.';
+
+// The engine's answer in its output: from {"schedules": to the last ]}, parsed.
+// null when there's none, it doesn't parse (cut short), or it holds no schedules list.
+const engineAnswer = output => {
+  const start = output.indexOf('{"schedules":');
+  if (start === -1) return null;
+  try {
+    const answer = JSON.parse(output.slice(start, output.lastIndexOf(']}') + 2));
+    return answer && Array.isArray(answer.schedules) ? answer : null;
+  } catch {
+    return null;
+  }
+};
+
+const positiveNumber = value => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
 app.get('/api/generate-schedules-stream', (req, res) => {
-  const writeLogLine = (line) => {
-    const clean = String(line).replace(/\r/g, '');
-    if (!clean.trim()) 
-      return;          // ignore blank lines
-    console.log('[scheduler]', clean);  // keep a copy in the server log
-    res.write(`event: log\ndata: ${clean}\n\n`);
-  };
   /*  SSE headers  */
   res.writeHead(200, {
     'Content-Type':  'text/event-stream',
@@ -217,56 +246,123 @@ app.get('/api/generate-schedules-stream', (req, res) => {
     Connection:      'keep-alive'
   });
 
+  let finished = false;   // `done` or `error` sent, or the student left: write nothing more
+  let engine   = null;
+  let timer    = null;
+
+  const send = (event, data) => {
+    if (!finished) res.write(`event: ${event}\ndata: ${data}\n\n`);
+  };
+  const finish = (event, data) => {
+    if (finished) return;
+    send(event, data);
+    finished = true;
+    clearTimeout(timer);
+    res.end();
+  };
+  // The reason goes to the server log only: never the request, never engine internals
+  // to the page.
+  const fail = (data, reason) => {
+    if (finished) return;
+    console.error(`generate-schedules: ${reason}`);
+    finish('error', data);
+  };
+  // The engine keeps nothing worth a clean exit, and SIGKILL can't be ignored.
+  // (kill() is a no-op once it has exited, or if it never started.)
+  const stopEngine = () => {
+    if (engine) engine.kill('SIGKILL');
+  };
+
+  const writeLogLine = (line) => {
+    const clean = String(line).replace(/\r/g, '');
+    if (!clean.trim())
+      return;          // ignore blank lines
+    console.log('[scheduler]', clean);  // keep a copy in the server log
+    send('log', clean);
+  };
+
+  // The response closed before the answer: the student left (closed the page, or
+  // reloaded). Not req's 'close': since Node 16 that fires once the request is read.
+  res.on('close', () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    stopEngine();
+    console.log('generate-schedules: the student left before the answer; stopped the engine');
+  });
+
+  let args;
   try {
     const payload = JSON.parse(decodeURIComponent(req.query.payload || '%7B%7D'));
     const { formattedSpots, formattedPrefs } = formatForCli(payload);
-    const args = [
+    args = [
       '--class-spots',  formattedSpots,
       '--preferences',  formattedPrefs,
       '--semester',     SEMESTER,
       '--json'
     ];
-
-    const cpp = spawn(schedulerPath, args, { env: process.env });
-
-    let jsonTail = '';
-    let seenJson = false;
-    cpp.stdout.on('data', chunk => {
-      const txt = chunk.toString();
-      if (!seenJson) {
-        const idx = txt.indexOf('{"schedules":');
-        if (idx !== -1) {
-          seenJson = true;
-          // only log everything BEFORE the JSON starts
-          txt.slice(0, idx).split(/\r?\n/).forEach(writeLogLine);
-          jsonTail += txt.slice(idx);
-        } else {
-          txt.split(/\r?\n/).forEach(writeLogLine);
-        }
-      } else {
-        jsonTail += txt;          // we’re inside the JSON block now
-      }
-    });
-
-
-    cpp.stderr.on('data', data =>
-      data.toString()
-      .split(/\r?\n/)
-      .forEach(l => writeLogLine(`[stderr] ${l}`))
-    );
-
-    cpp.on('close', () => {
-      const start = jsonTail.indexOf('{\"schedules\":');
-      const end   = jsonTail.lastIndexOf(']}') + 2;
-      const raw   = start > -1 ? jsonTail.slice(start, end) : '{}';
-      const compact = JSON.stringify(JSON.parse(raw));
-      res.write(`event: done\ndata: ${compact}\n\n`);
-      res.end();
-    });
   } catch (err) {
-    res.write(`event: error\\ndata: ${err.message}\\n\\n`);
-    res.end();
+    return fail(SEARCH_NOT_UNDERSTOOD, `bad search request (${err.name})`);
   }
+
+  try {
+    engine = spawn(process.env.SCHEDULER_PATH || schedulerPath, args, { env: process.env });
+  } catch (err) {
+    // e.g. a NUL character in a class code, which spawn() refuses synchronously
+    return fail(SEARCH_FAILED, `could not start the engine (${err.code || err.name})`);
+  }
+
+  // A missing or unstartable engine (ENOENT, EACCES) arrives here. With no listener,
+  // Node throws and the whole API exits.
+  engine.on('error', err => {
+    fail(SEARCH_FAILED, `could not run the engine (${err.code || err.message})`);
+  });
+
+  const limitMs = positiveNumber(process.env.GENERATION_TIMEOUT_MS) || GENERATION_TIMEOUT_MS;
+  timer = setTimeout(() => {
+    stopEngine();
+    fail(SEARCH_TIMED_OUT, `stopped the engine after ${limitMs} ms`);
+  }, limitMs);
+
+  let jsonTail = '';
+  let seenJson = false;
+  engine.stdout.on('data', chunk => {
+    const txt = chunk.toString();
+    if (!seenJson) {
+      const idx = txt.indexOf('{"schedules":');
+      if (idx !== -1) {
+        seenJson = true;
+        // only log everything BEFORE the JSON starts
+        txt.slice(0, idx).split(/\r?\n/).forEach(writeLogLine);
+        jsonTail += txt.slice(idx);
+      } else {
+        txt.split(/\r?\n/).forEach(writeLogLine);
+      }
+    } else {
+      jsonTail += txt;          // we’re inside the JSON block now
+    }
+  });
+
+  engine.stderr.on('data', data =>
+    data.toString()
+    .split(/\r?\n/)
+    .forEach(l => writeLogLine(`[stderr] ${l}`))
+  );
+
+  // All output is in. An answer counts only from an engine that exited normally.
+  engine.on('close', (code, signal) => {
+    clearTimeout(timer);
+    if (finished) return;
+    if (code !== 0) {
+      return fail(SEARCH_FAILED,
+        `the engine failed (${signal ? `signal ${signal}` : `exit code ${code}`})`);
+    }
+    const answer = engineAnswer(jsonTail);
+    if (!answer) {
+      return fail(SEARCH_FAILED, 'the engine ended with no usable answer (none, or cut short)');
+    }
+    finish('done', JSON.stringify(answer));
+  });
 });
 
 /* --------------------------------------------------------------------- */
@@ -384,23 +480,6 @@ app.get('/api/professor-ratings', async (req, res) => {
     console.error('professor-ratings:', err);
     res.status(500).json({ error: 'Failed to fetch professor ratings' });
   }
-});
-
-/* --------------------------------------------------------------------- */
-/*  GET  /api/mock-professor                                             */
-/* --------------------------------------------------------------------- */
-app.get('/api/mock-professor', (req, res) => {
-  console.log('Mock professor API hit');
-  const mockData = {
-    'Tracie Mayfield': {
-      quality: 4.6,
-      difficulty: 2.9,
-      would_take_again: 92,
-      course_quality: 4.5,
-      course_difficulty: 3.0
-    }
-  };
-  res.json(mockData);
 });
 
 /* --------------------------------------------------------------------- */

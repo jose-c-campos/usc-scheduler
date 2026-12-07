@@ -6,6 +6,7 @@ const jwt = require('jsonwebtoken');
 const { Pool } = require('pg');
 const crypto = require('crypto');
 const { sendPasswordResetEmail } = require('../services/mailer');
+const { jwtSecret } = require('../lib/jwtSecret');
 
 // Initialize database connection pool (reusing your existing config)
 const pool = new Pool({
@@ -20,8 +21,9 @@ if (!process.env.USC_DB_USER || !process.env.USC_DB_PASSWORD) {
   console.warn('USC_DB_USER/USC_DB_PASSWORD not set. API auth routes DB access may fail.');
 }
 
-// Environment variables for JWT
-const JWT_SECRET = process.env.JWT_SECRET || 'your_jwt_secret_key'; // IMPORTANT: Set this in production
+// Environment variables for JWT. In production a real JWT_SECRET is required: without
+// one, loading this file throws and the API doesn't start (lib/jwtSecret.js).
+const JWT_SECRET = jwtSecret();
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d'; // Token expires in 7 days
 
 // Signup endpoint
