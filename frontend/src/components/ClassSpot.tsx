@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { FaPlus, FaTimes } from 'react-icons/fa';
 import api from '../services/api';
+import { compareSections } from '../lib/sectionOrder';
 
 /* fallback mocks – unchanged */
 const MOCK_SECTIONS: Record<string, any> = { /* … */ };
@@ -246,23 +247,7 @@ const ClassSpot = ({ index, classes, onUpdate, onRemove, onSectionsLoaded }: Cla
             classSections[cls.classCode] &&
             Object.entries(classSections[cls.classCode]).map(([type, secs]) => {
               // Sort sections by professor last name, then by day, then by time
-              const sortedSections = [...(secs as any[])].sort((a, b) => {
-                // Get last names
-                const getLastName = (professor: string) => {
-                  if (!professor || professor === 'TBA') return 'zzzz'; // Put TBA at the end
-                  return professor.split(' ').pop() || '';
-                };
-                
-                const aLastName = getLastName(a.professor);
-                const bLastName = getLastName(b.professor);
-                
-                // Primary sort: Professor's last name
-                if (aLastName !== bLastName) return aLastName.localeCompare(bLastName);
-                
-                // If professor is the same or both TBA, sort by day then time
-                if (a.days !== b.days) return a.days.localeCompare(b.days);
-                return a.time.localeCompare(b.time);
-              });
+              const sortedSections = [...(secs as any[])].sort(compareSections);
               
               // Helper to format professor name with abbreviated first name
               const formatProfName = (name: string) => {
