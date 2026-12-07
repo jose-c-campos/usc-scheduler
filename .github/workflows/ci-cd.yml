@@ -165,7 +165,78 @@ jobs:
           JWT_SECRET: ci-test-jwt-secret
           NODE_ENV: test
 
-  # ── Job 5: C++ engine tests (unit, golden options, output contract) ─────────
+  # ── Job 5: the API contract (the Spring Boot rewrite's safety net) ──────────
+  # Starts the Express API as production runs it (NODE_ENV=production, only the test
+  # settings in contract/scripts/settings.sh) and runs contract/ against its URL: every
+  # route's answers, the Generate stream on fake engines, the reset email (caught by
+  # Mailpit) and the log's hygiene. It records what Express answers today, so it must
+  # pass 100%; from Phase 1 the same suite also runs against the Java API, which may
+  # differ only where contract/allowed-differences.json says (claude/SPRING_BOOT_HANDOFF.md §4.2).
+  contract-tests:
+    name: API Contract Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: usc_sched_test
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+      mailpit:
+        image: axllent/mailpit:v1.34.1
+        env:
+          MP_SMTP_AUTH_ACCEPT_ANY: '1'
+          MP_SMTP_AUTH_ALLOW_INSECURE: '1'
+        ports:
+          - 1025:1025
+          - 8025:8025
+    env:
+      CONTRACT_DB_PORT: '5432'
+      MAILPIT_SMTP_PORT: '1025'
+      MAILPIT_HTTP_PORT: '8025'
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: |
+            server/package-lock.json
+            contract/package-lock.json
+
+      - name: Install the API's dependencies
+        run: npm ci
+        working-directory: server
+
+      - name: Install the suite's dependencies
+        run: npm ci
+        working-directory: contract
+
+      # Recreates the test database, starts Express, runs the suite, then checks that
+      # allowed-differences.json lists exactly the tests named [Dn].
+      - name: Run the contract suite against Express
+        run: contract/scripts/run.sh
+        env:
+          CONTRACT_TMP: ${{ runner.temp }}/usc-contract
+
+      # Test data only: fake accounts, a test secret. The suite itself checks that no
+      # token, link or password reached this log.
+      - name: Show the API's log
+        if: failure()
+        run: tail -n 200 "$CONTRACT_TMP/api.log" || true
+        env:
+          CONTRACT_TMP: ${{ runner.temp }}/usc-contract
+
+  # ── Job 6: C++ engine tests (unit, golden options, output contract) ─────────
   # Builds the engine with CMake (Debug, AddressSanitizer, UBSan, bounds-checked
   # containers) and runs it against a frozen fixture of 16 real courses. Known
   # engine bugs are marked in scheduler/tests/golden/ and reported, not failed;
@@ -220,10 +291,10 @@ jobs:
       - name: Golden options and output contract
         run: python3 scheduler/tests/run_golden.py --binary scheduler/build-test/scheduler --semester 20271
 
-  # ── Job 6: Deploy to AWS Lightsail (only runs if all 5 jobs above pass) ──────
+  # ── Job 7: Deploy to AWS Lightsail (only runs if all 6 jobs above pass) ──────
   deploy:
     name: Deploy to AWS Lightsail
-    needs: [frontend-checks, python-tests, cpp-compile, api-tests, engine-tests]
+    needs: [frontend-checks, python-tests, cpp-compile, api-tests, contract-tests, engine-tests]
     # Only ever deploy from a real push to main — never from a pull request.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
