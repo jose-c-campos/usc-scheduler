@@ -319,6 +319,18 @@ jobs:
             git pull origin main
             docker compose up --build -d --remove-orphans
 
+            # nginx/ is mounted as a folder, so web sees this deploy's files: check them, then
+            # reload (graceful: requests in flight finish on the old settings). A bad config
+            # fails the deploy here and nginx keeps the old one. The reload is retried while a
+            # just-recreated web container is still starting.
+            docker compose exec -T web nginx -t
+            reloaded=no
+            for i in 1 2 3 4 5; do
+              if docker compose exec -T web nginx -s reload; then reloaded=yes; break; fi
+              sleep 2
+            done
+            [ "$reloaded" = yes ]
+
             # Prove the stack actually came back. The host nginx terminates TLS and
             # proxies to the web container on 127.0.0.1:8080; check the SPA and the
             # API through that same path.
