@@ -24,8 +24,11 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
+      # npm ci installs exactly the lockfile and fails if it disagrees with
+      # package.json, as the Docker builds do (frontend/Dockerfile, server/Dockerfile).
+      # npm install could resolve other versions and pass a PR whose deploy then fails.
       - name: Install dependencies
-        run: npm install
+        run: npm ci
         working-directory: frontend
 
       - name: TypeScript type check
@@ -128,8 +131,9 @@ jobs:
           cache: 'npm'
           cache-dependency-path: server/package-lock.json
 
+      # npm ci: exactly the lockfile, as server/Dockerfile installs it.
       - name: Install dependencies
-        run: npm install
+        run: npm ci
         working-directory: server
 
       # Users and saved schedules, then the scheduling tables (002) and the RMP
