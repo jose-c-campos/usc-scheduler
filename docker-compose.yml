@@ -61,16 +61,14 @@ services:
     ports:
       - "127.0.0.1:8080:80"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-      - certbot-web:/var/www/certbot
-      - letsencrypt:/etc/letsencrypt
+      # The whole folder (nginx.conf + snippets/), so the container sees the files a deploy
+      # brings; the deploy then reloads nginx. A single-file mount kept the old file.
+      - ./nginx:/etc/nginx/conf.d:ro
     networks:
       - usc_net
 
 volumes:
   pgdata:
-  certbot-web:
-  letsencrypt:
 
 networks:
   usc_net:
